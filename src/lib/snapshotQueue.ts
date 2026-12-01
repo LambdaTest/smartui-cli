@@ -4,7 +4,7 @@ import constants from "./constants.js";
 import processSnapshot, {prepareSnapshot} from "./processSnapshot.js"
 import { v4 as uuidv4 } from 'uuid';
 import { startPolling, stopTunnelHelper, calculateVariantCountFromSnapshot } from "./utils.js";
-import { reportSnapshotFailure, FAILURE_TYPE, FAILURE_REASON, FailureReason } from "./snapshotFailures.js";
+import { reportSnapshotFailure, reportSnapshotWarnings, FAILURE_REASON, FailureReason } from "./snapshotFailures.js";
 
 const uploadDomToS3ViaEnv = process.env.USE_LAMBDA_INTERNAL || false;
 export default class Queue {
@@ -432,9 +432,9 @@ export default class Queue {
         const message = `Skipping duplicate SmartUI snapshot '${snapshot.name}'. To capture duplicate screenshots, please set the 'allowDuplicateSnapshotNames' or 'delayedUpload' configuration as true in your config file.`;
         this.ctx.log.warn(message);
         reportSnapshotFailure(this.ctx, {
-            type: FAILURE_TYPE.PROCESS,
             reason: FAILURE_REASON.DUPLICATE_NAME,
             error: message,
+            title: `Duplicate snapshot name; this snapshot was skipped`,
             snapshotName: snapshot.name,
             sessionId: snapshot.options?.sessionId,
         });
@@ -600,8 +600,7 @@ export default class Queue {
                                 this.ctx.log.debug(`snapshot failed; Unable to upload dom to S3`);
                                 this.processedSnapshots.push({ name: snapshot?.name, error: `snapshot failed; Unable to upload dom to S3` });
                                 reportSnapshotFailure(this.ctx, {
-                                    type: FAILURE_TYPE.PROCESS,
-                                    reason: FAILURE_REASON.NOT_SAVED,
+                                    reason: FAILURE_REASON.DOM_UPLOAD_FAILED,
                                     error: 'snapshot failed; Unable to upload dom to S3',
                                     snapshotName: snapshot?.name,
                                 });
@@ -634,13 +633,13 @@ export default class Queue {
                         this.ctx.totalSnapshots++;
                     }
                     this.processedSnapshots.push({ name: snapshot?.name, warnings });
+                    reportSnapshotWarnings(this.ctx, warnings, snapshot?.name, snapshot?.options?.sessionId);
                 }
 
             } catch (error: any) {
                 this.ctx.log.debug(`snapshot failed; ${error}`);
                 this.processedSnapshots.push({ name: snapshot?.name, error: error.message });
                 reportSnapshotFailure(this.ctx, {
-                    type: FAILURE_TYPE.PROCESS,
                     reason: failureReason,
                     error,
                     snapshotName: snapshot?.name,

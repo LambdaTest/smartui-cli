@@ -7,7 +7,7 @@ import { Logger } from 'winston'
 import { validateSnapshot } from './schemaValidation.js'
 import { pingIntervalId, startPollingForTunnel, stopTunnelHelper, isTunnelPolling, warnUnsentSnapshots, dedupeSnapshotSelectors } from './utils.js';
 import constants from './constants.js';
-import { reportSnapshotFailure, flushSnapshotFailures, FAILURE_TYPE, FAILURE_REASON, FailureReason } from './snapshotFailures.js';
+import { reportSnapshotFailure, reportSnapshotWarnings, flushSnapshotFailures, FAILURE_REASON, FailureReason } from './snapshotFailures.js';
 var fp = require("find-free-port")
 
 const uploadDomToS3ViaEnv = process.env.USE_LAMBDA_INTERNAL || false;
@@ -89,11 +89,13 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 
 			if (snapshot?.options?.approvalThreshold !== undefined && snapshot?.options?.rejectionThreshold !== undefined) {
 				if (snapshot?.options?.rejectionThreshold <= snapshot?.options?.approvalThreshold) {
+					failureReason = FAILURE_REASON.INVALID_THRESHOLD;
 					throw new Error(`Invalid snapshot options; rejectionThreshold (${snapshot.options.rejectionThreshold}) must be greater than approvalThreshold (${snapshot.options.approvalThreshold})`);
 				}
 			}
-			failureReason = FAILURE_REASON.DISCOVERY_FAILED;
+			failureReason = FAILURE_REASON.SNAPSHOT_QUEUE_FAILED;
 			snapshot.name = snapshot?.name?.trim();
+			reportSnapshotWarnings(ctx, selectorWarnings, snapshot.name, snapshot?.options?.sessionId);
 
 			// Fetch sessionId from snapshot options if present
 			const sessionId = snapshot?.options?.sessionId;
@@ -183,7 +185,6 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 			ctx.log.debug(`snapshot failed; ${error}`)
 			const failedSnapshot = (request.body as any)?.snapshot;
 			reportSnapshotFailure(ctx, {
-				type: FAILURE_TYPE.EXEC,
 				reason: failureReason,
 				error,
 				snapshotName: failedSnapshot?.name,
