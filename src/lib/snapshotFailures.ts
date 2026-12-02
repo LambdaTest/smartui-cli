@@ -80,22 +80,24 @@ function errorMessage(error: unknown): string {
 
 // Strips absolute directories (POSIX or Windows) so the user's machine layout never leaves the CLI.
 export function stripLocalPaths(text: string): string {
-    return text.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/\s:()'"]+)+[\\/]/g, '<path>/');
+    // Segments may contain spaces (e.g. C:\Users\John Doe\), so only line breaks and quoting characters end a segment.
+    return text.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/:()'"\r\n]+)+[\\/]/g, '<path>/');
 }
 
 export function isWarning(reason: FailureReason): boolean {
     return FAILURE_STATUS_CODE[reason].startsWith('SUI-W');
 }
 
-// Maps a warning printed under "Processed snapshots" to its reason; the strings come from processSnapshot.ts.
+// Maps a warning title (from warningTitle, so the snapshot name cannot match a pattern) to its reason; the strings come from
+// processSnapshot.ts and dedupeSnapshotSelectors. The duplicate check runs first because its text can name any selector group.
 export function classifySnapshotWarning(warning: string): FailureReason {
+    if (/listed more than once/i.test(warning)) return 'DUPLICATE_SELECTOR';
     if (/no element found for ignoreColors selector/i.test(warning)) return 'IGNORE_COLORS_SELECTOR_NOT_FOUND';
     if (/scrollableElement/i.test(warning)) return 'SCROLLABLE_ELEMENT';
     if (/no element found for selector/i.test(warning)) return 'SELECTOR_NOT_FOUND';
     if (/coordinates may not be accurate/i.test(warning)) return 'COORDINATES_INACCURATE';
     if (/coordinate/i.test(warning)) return 'INVALID_COORDINATES';
     if (/customCSS|CSS validation/i.test(warning)) return 'CUSTOM_CSS';
-    if (/listed more than once/i.test(warning)) return 'DUPLICATE_SELECTOR';
     return 'SNAPSHOT_WARNING';
 }
 
@@ -193,7 +195,7 @@ export function reportSnapshotWarnings(ctx: Context, warnings: unknown, snapshot
         if (typeof warning !== 'string' || warning.trim() === '') continue;
         const { title, viewport } = warningTitle(warning.trim());
         reportSnapshotFailure(ctx, {
-            reason: classifySnapshotWarning(warning),
+            reason: classifySnapshotWarning(title),
             error: warning.trim(),
             title,
             snapshotName,

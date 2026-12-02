@@ -95,7 +95,6 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 			}
 			failureReason = FAILURE_REASON.SNAPSHOT_QUEUE_FAILED;
 			snapshot.name = snapshot?.name?.trim();
-			reportSnapshotWarnings(ctx, selectorWarnings, snapshot.name, snapshot?.options?.sessionId);
 
 			// Fetch sessionId from snapshot options if present
 			const sessionId = snapshot?.options?.sessionId;
@@ -159,6 +158,8 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 					process.env.SMARTUI_BUILD_ID = capsBuildId;
 				}
 			}
+			// After the caps lookup, so a session's first snapshot reports against its caps build like the screenshot does.
+			reportSnapshotWarnings(ctx, selectorWarnings, snapshot.name, sessionId);
 
 			ctx.testType = testType;
 
