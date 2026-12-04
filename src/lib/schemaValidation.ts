@@ -1147,11 +1147,6 @@ const describeValue = (value: unknown): string => {
     return shown && shown.length <= 40 ? `${type} ${shown}` : type;
 };
 
-const similarKeys = (unknown: string, keys: string[]): string[] => {
-    const needle = unknown.toLowerCase();
-    return keys.filter(key => key.toLowerCase().includes(needle) || needle.includes(key.toLowerCase()));
-};
-
 interface SnapshotSchemaProblem {
     reason: string;
     hint: string;
@@ -1165,14 +1160,10 @@ const describeSnapshotSchemaError = (error: ErrorObject, snapshot: any): Snapsho
     switch (error.keyword) {
         case 'additionalProperties': {
             const unknown = error.params.additionalProperty;
-            const keys = Object.keys(snapshotSchemaAt(error.instancePath)?.properties || {});
-            const similar = similarKeys(unknown, keys);
             return {
                 reason: field ? `${target} has unknown property '${unknown}'` : `unknown option '${unknown}'`,
                 hint: `'${unknown}' is not a supported ${field ? `property of ${field}` : 'snapshot option'}.` +
-                    (similar.length
-                        ? ` Did you mean ${similar.map(k => `'${k}'`).join(' or ')}?`
-                        : keys.length ? ` Supported: ${keys.join(', ')}.` : ''),
+                    ' Check the option name against the SmartUI snapshot options, or remove it.',
             };
         }
         case 'type': {

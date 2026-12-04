@@ -92,7 +92,7 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 			// SmartUI stores names as 3-byte UTF-8, so a name with emoji would be dropped later without any error.
 			if (typeof snapshot?.name === 'string' && /[\u{10000}-\u{10FFFF}]/u.test(snapshot.name)) {
 				throw Object.assign(new Error('Invalid snapshot name; emoji are not supported in snapshot names'), {
-					detail: 'Remove emoji and other symbols outside the Basic Multilingual Plane from the snapshot name. Letters in any language, such as Hindi or Japanese, are supported.',
+					detail: 'Remove emoji and other symbols outside the Basic Multilingual Plane from the snapshot name.',
 				});
 			}
 
