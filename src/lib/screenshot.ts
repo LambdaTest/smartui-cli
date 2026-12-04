@@ -11,7 +11,7 @@ import { reportSnapshotFailure } from './snapshotFailures.js';
 // Turns a Playwright navigation error into a plain title and a hint; the URL stays out of the title so the same failure groups across URLs.
 // Chromium and Firefox word the same network failure differently, so both spellings are matched.
 const CAPTURE_ERROR_HINTS: Array<{ pattern: RegExp, title: string, hint: string }> = [
-    { pattern: /ERR_NAME_NOT_RESOLVED|NS_ERROR_UNKNOWN_HOST/i, title: 'Host could not be resolved', hint: 'Check the URL. If the site is private or internal, use a tunnel so the browser can reach it.' },
+    { pattern: /ERR_NAME_NOT_RESOLVED|NS_ERROR_UNKNOWN_HOST/i, title: 'Host could not be resolved', hint: 'Check the URL, and make sure the machine running the CLI can open it.' },
     { pattern: /ERR_CONNECTION_REFUSED|NS_ERROR_CONNECTION_REFUSED/i, title: 'Connection refused', hint: 'Check that the server is running and listening on this host and port.' },
     { pattern: /ERR_UNSAFE_PORT|NS_ERROR_PORT_ACCESS_NOT_ALLOWED/i, title: 'Port blocked by the browser', hint: 'Browsers refuse some ports (such as 9, 25 or 6000) for safety. Serve the page on a different port.' },
     { pattern: /ERR_CONNECTION_TIMED_OUT|ERR_TIMED_OUT|NS_ERROR_NET_TIMEOUT/i, title: 'Connection timed out', hint: 'Check that the host is reachable from this machine, or use a tunnel for private sites.' },
@@ -708,7 +708,7 @@ export async function uploadScreenshots(ctx: Context): Promise<void> {
                             reason: 'UNSUPPORTED_FILE',
                             error: `File ${relativeFilePath} has unsupported file type ${fileExtension || '(none)'}`,
                             title: `File skipped: unsupported file type ${fileExtension || '(no extension)'}`,
-                            detail: `${relativeFilePath} was not uploaded. Only ${allowedExtensions.join(', ')} files are uploaded; use --files to change this.`,
+                            detail: `${relativeFilePath} was not uploaded. Only ${allowedExtensions.join(', ')} files are uploaded.`,
                             snapshotName: relativeFilePath,
                         });
                     }
