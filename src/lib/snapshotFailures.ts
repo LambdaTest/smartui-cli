@@ -201,10 +201,16 @@ export function reportSnapshotWarnings(ctx: Context, warnings: unknown, snapshot
     for (const warning of warnings) {
         if (typeof warning !== 'string' || warning.trim() === '') continue;
         const { title, viewport } = warningTitle(warning.trim());
+        const reason = classifySnapshotWarning(title);
+        const sentence = capitalize(title);
+        // "<what> : <what happened and why>" - the title keeps the selector or values so each one is its own issue,
+        // and the rest becomes the description instead of repeating the title.
+        const split = SPLIT_REASONS.has(reason) ? sentence.lastIndexOf(': ') : -1;
         reportSnapshotFailure(ctx, {
-            reason: classifySnapshotWarning(title),
+            reason,
             error: warning.trim(),
-            title,
+            title: split > 0 ? sentence.slice(0, split) : sentence,
+            detail: split > 0 ? capitalize(sentence.slice(split + 2)) : undefined,
             snapshotName,
             sessionId,
             viewport,
@@ -261,4 +267,13 @@ export function reportDuplicateName(ctx: Context, name: string, sessionId?: stri
         snapshotName: name,
         sessionId,
     });
+}
+
+// Warnings with "<title>: <description>" text; the split happens at the last ": " so selectors keep any colons they contain.
+const SPLIT_REASONS: ReadonlySet<FailureReason> = new Set<FailureReason>(['INVALID_COORDINATES', 'SELECTOR_NOT_FOUND', 'DUPLICATE_SELECTOR']);
+
+// Option names such as scrollableElement or customCSS keep their spelling.
+function capitalize(text: string): string {
+    if (/^[a-z]+[A-Z]/.test(text)) return text;
+    return text.charAt(0).toUpperCase() + text.slice(1);
 }

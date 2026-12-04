@@ -788,6 +788,8 @@ export default async function processSnapshot(snapshot: Snapshot, ctx: Context):
     } else {
         renderViewports = getRenderViewports(ctx);
     }
+    // selector (as flattened) -> number of viewports where it matched nothing or its coordinates were invalid
+    const unusedSelectors = new Map<string, number>();
 
     if (ctx.config.lazyLoadConfiguration && ctx.config.lazyLoadConfiguration.enabled) {
         let stepValue = ctx.config.lazyLoadConfiguration.scrollStep || 250;
@@ -987,6 +989,7 @@ export default async function processSnapshot(snapshot: Snapshot, ctx: Context):
 
                     if (!validation.valid) {
                         optionWarnings.add(validation.error!);
+                        unusedSelectors.set(selector, (unusedSelectors.get(selector) || 0) + 1);
                         continue;
                     }
 
@@ -1083,7 +1086,11 @@ export default async function processSnapshot(snapshot: Snapshot, ctx: Context):
                     if (boxes && boxes.length >= 1) {
                         processedOptions[ignoreOrSelectBoxes][viewportString].push(...boxes);
                     } else {
-                        optionWarnings.add(`for snapshot ${snapshot.name} viewport ${viewportString}, no element found for selector ${selector}`);
+                        const outcome = ignoreOrSelectDOM === 'ignoreDOM'
+                            ? 'this region was not ignored; the rest of the screenshot was compared as usual'
+                            : 'this region was not selected for comparison';
+                        optionWarnings.add(`for snapshot ${snapshot.name} viewport ${viewportString}, no element found for selector ${selector}: ${outcome}. Check that the selector matches an element when the snapshot is taken.`);
+                        unusedSelectors.set(selector, (unusedSelectors.get(selector) || 0) + 1);
                     }
                 }
             }
@@ -1153,6 +1160,12 @@ export default async function processSnapshot(snapshot: Snapshot, ctx: Context):
         }
         processedOptions.ignoreDOM = options?.ignoreDOM;
         processedOptions.selectDOM = options?.selectDOM;
+        // Selectors already reported as unusable in every viewport would only be reported again by the renderer, once per browser.
+        // Only ignoreDOM: dropping selectDOM entries could change which part of the screenshot is compared.
+        const dropped = new Set([...unusedSelectors].filter(([, count]) => count === renderViewports.length).map(([selector]) => selector));
+        if (ignoreOrSelectDOM === 'ignoreDOM' && dropped.size) {
+            processedOptions.ignoreDOM = withoutSelectors(options?.ignoreDOM, dropped);
+        }
         processedOptions.ignoreColors = options?.ignoreColors;
         ctx.log.debug(`Processed options: ${JSON.stringify(processedOptions)}`);
     }
@@ -1240,3 +1253,18 @@ export default async function processSnapshot(snapshot: Snapshot, ctx: Context):
 }
 
 
+
+function withoutSelectors(group: Record<string, any> | undefined, dropped: Set<string>): Record<string, any> | undefined {
+    if (!group) return group;
+    const kept: Record<string, any> = {};
+    for (const [key, value] of Object.entries(group)) {
+        kept[key] = Array.isArray(value)
+            ? value.filter((entry) => {
+                const flattened: string[] = [];
+                flattenSelectorGroups({ [key]: [entry] }, flattened);
+                return !flattened.some(selector => dropped.has(selector));
+            })
+            : value;
+    }
+    return kept;
+}

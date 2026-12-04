@@ -1040,7 +1040,9 @@ export function dedupeSnapshotSelectors(snapshot: any): Array<string> {
             if (unique.length === values.length) continue;
             const repeated = [...new Set(values.filter((value, i) => values.indexOf(value) !== i))];
             selectors[key] = unique;
-            warnings.push(`Snapshot ${snapshot?.name}: ${group} ${key} ${repeated.map(value => JSON.stringify(value)).join(', ')} listed more than once, using it once`);
+            const names = repeated.map(value => JSON.stringify(value)).join(', ');
+            const subject = repeated.length > 1 ? `Selectors ${names} are` : `Selector ${names} is`;
+            warnings.push(`Snapshot ${snapshot?.name}: ${subject} listed more than once in ${group} ${key}: ${repeated.length > 1 ? 'each one was' : 'it was'} used once and the screenshot was captured normally. Remove the repeated entry from the snapshot options.`);
         }
     }
     return warnings;
@@ -1121,57 +1123,28 @@ export function validateCoordinates(
     snapshotName: string
 ): { valid: boolean, error?: string, coords?: { top: number, bottom: number, left: number, right: number } } {
     
-    const coords = coordString.split(',').map(Number);
-    
-    if (coords.length !== 4) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, invalid coordinates format: ${coordString}. Expected: top,bottom,left,right` 
-        };
+    const coords = coordString.split(',').map(part => part.trim() === '' ? NaN : Number(part));
+    const prefix = `for snapshot ${snapshotName}, invalid coordinates ${coordString} were ignored`;
+    const order = 'Coordinates are top,bottom,left,right in pixels.';
+
+    if (coords.length !== 4 || coords.some(isNaN)) {
+        return { valid: false, error: `${prefix}: expected four numbers. ${order}` };
     }
-    
+
     const [top, bottom, left, right] = coords;
-    
-    if (coords.some(isNaN)) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, invalid coordinate values: ${coordString}. All values must be numbers` 
-        };
+    const reasons: string[] = [];
+    if (top < 0 || left < 0 || bottom < 0 || right < 0) reasons.push('values must not be negative');
+    if (top >= bottom) reasons.push(`top (${top}) must be less than bottom (${bottom})`);
+    if (left >= right) reasons.push(`left (${left}) must be less than right (${right})`);
+    if (top >= pageHeight || left >= pageWidth) {
+        reasons.push(`the box lies outside the page (${pageWidth} x ${pageHeight} px)`);
+    } else {
+        if (bottom > pageHeight) reasons.push(`bottom (${bottom}) is past the page height (${pageHeight} px)`);
+        if (right > pageWidth) reasons.push(`right (${right}) is past the page width (${pageWidth} px)`);
     }
-    
-    if (top < 0 || left < 0 || bottom < 0 || right < 0) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, invalid coordinate bounds: ${coordString}. top,left,bottom,right must be >= 0` 
-        };
-    }
-    
-    if (top >= bottom) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, invalid coordinate bounds: ${coordString}. top must be < bottom` 
-        };
-    }
-    
-    if (left >= right) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, invalid coordinate bounds: ${coordString}. left must be < right` 
-        };
-    }
-    
-    if (bottom > pageHeight) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, coordinates exceed viewport bounds: ${coordString}. bottom (${bottom}) exceeds viewport height (${pageHeight})` 
-        };
-    }
-    
-    if (right > pageWidth) {
-        return { 
-            valid: false, 
-            error: `for snapshot ${snapshotName}, coordinates exceed viewport bounds: ${coordString}. right (${right}) exceeds viewport width (${pageWidth})` 
-        };
+
+    if (reasons.length) {
+        return { valid: false, error: `${prefix}: ${reasons.join('; ')}. ${order}` };
     }
     
     return { 
