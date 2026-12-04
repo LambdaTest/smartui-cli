@@ -14,6 +14,9 @@ export const FAILURE_STATUS_CODE = {
     INVALID_THRESHOLD: 'SUI-E1002',
     SNAPSHOT_QUEUE_FAILED: 'SUI-E1003',
     EXEC_FAILED: 'SUI-E1004',
+    INVALID_IMAGE: 'SUI-E1005',
+    UNSUPPORTED_FILE: 'SUI-E1006',
+    CAPTURE_FAILED: 'SUI-E1007',
     DISCOVERY_FAILED: 'SUI-E2001',
     DOM_UPLOAD_FAILED: 'SUI-E2002',
     NOT_SAVED: 'SUI-E2003',
@@ -47,6 +50,8 @@ export interface SnapshotFailure {
     reason: FailureReason;
     error: unknown;
     title?: string;
+    // Description shown under the title; defaults to the error message.
+    detail?: string;
     snapshotName?: string;
     sessionId?: string;
     browser?: string;
@@ -122,7 +127,8 @@ function resolveTarget(ctx: Context, sessionId?: string): { buildId: string; pro
 
 function buildTrace(failure: SnapshotFailure, message: string): string {
     const stack = failure.error instanceof Error && STACK_TRACE_REASONS.has(failure.reason) ? failure.error.stack : undefined;
-    return stripLocalPaths(stack || message).slice(0, MAX_TRACE_LENGTH);
+    // Playwright's call log carries terminal colour codes, which read as junk on the dashboard.
+    return stripLocalPaths(stack || failure.detail || message).replace(/\u001b\[[0-9;]*m/g, '').slice(0, MAX_TRACE_LENGTH);
 }
 
 // The title is the first non-empty line; multi-line errors (e.g. Playwright's install banner) keep their full text in trace.

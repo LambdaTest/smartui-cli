@@ -4,7 +4,7 @@ import fastify, { FastifyInstance, RouteShorthandOptions } from 'fastify';
 import { readFileSync, truncate } from 'fs'
 import { Context } from '../types.js'
 import { Logger } from 'winston'
-import { validateSnapshot } from './schemaValidation.js'
+import { validateSnapshot, snapshotValidationError } from './schemaValidation.js'
 import { pingIntervalId, startPollingForTunnel, stopTunnelHelper, isTunnelPolling, warnUnsentSnapshots, dedupeSnapshotSelectors } from './utils.js';
 import constants from './constants.js';
 import { reportSnapshotFailure, reportSnapshotWarnings, flushSnapshotFailures, FAILURE_REASON, FailureReason } from './snapshotFailures.js';
@@ -85,7 +85,16 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 			let { snapshot, testType } = request.body;
 			const selectorWarnings = dedupeSnapshotSelectors(snapshot);
 			selectorWarnings.forEach(warning => ctx.log.warn(warning));
-			if (!validateSnapshot(snapshot)) throw new Error(validateSnapshot.errors[0].message);
+			if (!validateSnapshot(snapshot)) {
+				const { message, detail } = snapshotValidationError(validateSnapshot.errors, snapshot);
+				throw Object.assign(new Error(message), { detail });
+			}
+			// SmartUI stores names as 3-byte UTF-8, so a name with emoji would be dropped later without any error.
+			if (typeof snapshot?.name === 'string' && /[\u{10000}-\u{10FFFF}]/u.test(snapshot.name)) {
+				throw Object.assign(new Error('Invalid snapshot name; emoji are not supported in snapshot names'), {
+					detail: 'Remove emoji and other symbols outside the Basic Multilingual Plane from the snapshot name. Letters in any language, such as Hindi or Japanese, are supported.',
+				});
+			}
 
 			if (snapshot?.options?.approvalThreshold !== undefined && snapshot?.options?.rejectionThreshold !== undefined) {
 				if (snapshot?.options?.rejectionThreshold <= snapshot?.options?.approvalThreshold) {
@@ -188,6 +197,7 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 			reportSnapshotFailure(ctx, {
 				reason: failureReason,
 				error,
+				detail: error?.detail,
 				snapshotName: failedSnapshot?.name,
 				sessionId: failedSnapshot?.options?.sessionId,
 			});

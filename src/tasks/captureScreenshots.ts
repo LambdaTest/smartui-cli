@@ -16,18 +16,23 @@ export default (ctx: Context): ListrTask<Context, ListrRendererFactory, ListrRen
                 }
                 updateLogContext({task: 'capture'});
 
+                let partial = 0;
                 if (ctx.options.parallel) {
-                    let { totalCapturedScreenshots, output } = await captureScreenshotsConcurrent(ctx);
+                    let { totalCapturedScreenshots, totalPartialScreenshots, output } = await captureScreenshotsConcurrent(ctx);
+                    partial = totalPartialScreenshots;
                     if (totalCapturedScreenshots != ctx.webStaticConfig.length) {
                         throw new Error(output)
                     }
                 } else {
-                    let { capturedScreenshots, output } = await captureScreenshots(ctx);
+                    let { capturedScreenshots, partialScreenshots, output } = await captureScreenshots(ctx);
+                    partial = partialScreenshots;
                     if (capturedScreenshots != ctx.webStaticConfig.length) {
                         throw new Error(output)
                     }
                 }
-                task.title = 'Screenshots captured successfully'
+                task.title = partial
+                    ? `Screenshots captured; ${partial} URL(s) failed in some browsers`
+                    : 'Screenshots captured successfully'
             } catch (error: any) {
                 ctx.log.debug(error);
                 task.output = chalk.gray(`${error.message}`);
