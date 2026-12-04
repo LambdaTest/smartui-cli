@@ -249,3 +249,16 @@ export async function flushSnapshotFailures(ctx: Context): Promise<void> {
         ctx?.log?.debug(`Unable to flush snapshot failure reports: ${error?.message}`);
     }
 }
+
+// A duplicate name is skipped so it does not overwrite the screenshot that already has that name.
+export function reportDuplicateName(ctx: Context, name: string, sessionId?: string): void {
+    const message = `Skipping duplicate SmartUI snapshot '${name}'. Give each snapshot a unique name.`;
+    ctx.log.warn(message);
+    reportSnapshotFailure(ctx, {
+        reason: 'DUPLICATE_NAME',
+        error: message,
+        title: 'Duplicate snapshot name; this snapshot was skipped',
+        snapshotName: name,
+        sessionId,
+    });
+}
