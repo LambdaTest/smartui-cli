@@ -429,7 +429,7 @@ export default class Queue {
     }
 
     private reportDuplicate(snapshot: Snapshot): void {
-        const message = `Skipping duplicate SmartUI snapshot '${snapshot.name}'. To capture duplicate screenshots, please set the 'allowDuplicateSnapshotNames' or 'delayedUpload' configuration as true in your config file.`;
+        const message = `Skipping duplicate SmartUI snapshot '${snapshot.name}'. Give each snapshot a unique name.`;
         this.ctx.log.warn(message);
         reportSnapshotFailure(this.ctx, {
             reason: FAILURE_REASON.DUPLICATE_NAME,
@@ -451,22 +451,13 @@ export default class Queue {
                     this.ctx.log.info(`Processing Snapshot: ${snapshot?.name}`);
                 }
 
-                if (!this.ctx.config.delayedUpload && snapshot && snapshot.name && this.snapshotNames.includes(snapshot.name) && !this.ctx.config.allowDuplicateSnapshotNames) {
-                    // check if sessionIdToSnapshotNameMap has snapshot name for the sessionId
-                    if (this.ctx.sessionIdToSnapshotNameMap && snapshot.options && snapshot.options.sessionId) {
-                        if (this.ctx.sessionIdToSnapshotNameMap.has(snapshot.options.sessionId)) {
-                            const existingNames = this.ctx.sessionIdToSnapshotNameMap.get(snapshot.options.sessionId) || [];
-                            if (existingNames.includes(snapshot.name)) {
-                                drop = true;
-                                this.reportDuplicate(snapshot);
-                            } else {
-                                existingNames.push(snapshot.name);
-                                this.ctx.sessionIdToSnapshotNameMap.set(snapshot.options.sessionId, existingNames);
-                            }
-                        } else {
-                            this.ctx.sessionIdToSnapshotNameMap.set(snapshot.options.sessionId, [snapshot.name]);
-                        }
-                    } else {
+                // With a sessionId, names only need to be unique within that session (the same name in another browser
+                // session is a separate screenshot); without one they must be unique across the run.
+                const snapshotSessionId = snapshot?.options?.sessionId;
+                const sessionNames = snapshotSessionId ? this.ctx.sessionIdToSnapshotNameMap : undefined;
+                if (!this.ctx.config.delayedUpload && snapshot && snapshot.name && !this.ctx.config.allowDuplicateSnapshotNames) {
+                    const seenNames = sessionNames ? (sessionNames.get(snapshotSessionId) || []) : this.snapshotNames;
+                    if (seenNames.includes(snapshot.name)) {
                         drop = true;
                         this.reportDuplicate(snapshot);
                     }
@@ -478,6 +469,15 @@ export default class Queue {
 
                 if (snapshot && snapshot.name && !this.snapshotNames.includes(snapshot.name) && !drop) {
                     this.snapshotNames.push(snapshot.name);
+                }
+
+                // Register every kept snapshot, including the first one, so the session's next duplicate is caught.
+                if (sessionNames && snapshot?.name && !drop) {
+                    const names = sessionNames.get(snapshotSessionId) || [];
+                    if (!names.includes(snapshot.name)) {
+                        names.push(snapshot.name);
+                        sessionNames.set(snapshotSessionId, names);
+                    }
                 }
 
                 if (this.ctx.config.delayedUpload && snapshot && !drop) {
