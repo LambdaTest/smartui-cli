@@ -104,7 +104,9 @@ export function sanitizeErrorText(text: string, secrets: string[] = []): string 
     clean = clean
         // A serialized request/response object (headers, config) is never useful to the user.
         .replace(/\{[^\n]*"(?:config|headers)"[^\n]*\}/g, '<request details removed>')
-        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/g, `$1 ${REDACTED}`)
+        .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/g, `Bearer ${REDACTED}`)
+        // A real Basic credential is base64 of user:key and runs well past 16 characters, so prose like "Basic Multilingual Plane" survives.
+        .replace(/\bBasic\s+[A-Za-z0-9+/=]{16,}/g, `Basic ${REDACTED}`)
         .replace(new RegExp(`("?${SECRET_NAME}"?\\s*[:=]\\s*"?)[^\\s"',&}]+`, 'gi'), `$1${REDACTED}`)
         // Only a real flag ("--token x"), not a word that ends in one ("access-token header").
         .replace(new RegExp(`(?<![\\w-])(--?${SECRET_NAME})(\\s+)(?!-)[^\\s'"]+`, 'gi'), `$1$2${REDACTED}`)
