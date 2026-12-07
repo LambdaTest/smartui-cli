@@ -662,7 +662,6 @@ export async function uploadScreenshots(ctx: Context): Promise<void> {
                     const isValid = await isAllowedImage(filePath);
 
                     if (!isValid) {
-                        ctx.log.info(`File ${filePath} is not a valid ${fileExtension} image or is corrupted. Skipping.`);
                         reportSnapshotFailure(ctx, {
                             reason: 'INVALID_IMAGE',
                             error: `File ${relativeFilePath} is not a valid ${fileExtension} image or is corrupted`,
@@ -701,9 +700,10 @@ export async function uploadScreenshots(ctx: Context): Promise<void> {
                     ctx.log.info(`${filePath} : uploaded successfully`)
                     noOfScreenshots++;
                 } else {
-                    ctx.log.info(`File ${filePath} has invalid file extension: ${fileExtension}. Skipping`)
                     // Hidden files such as .DS_Store are never meant as screenshots, so they would only add noise to the Issues tab.
-                    if (!file.startsWith('.')) {
+                    if (file.startsWith('.')) {
+                        ctx.log.info(`File ${filePath} has invalid file extension: ${fileExtension}. Skipping`)
+                    } else {
                         reportSnapshotFailure(ctx, {
                             reason: 'UNSUPPORTED_FILE',
                             error: `File ${relativeFilePath} has unsupported file type ${fileExtension || '(none)'}`,

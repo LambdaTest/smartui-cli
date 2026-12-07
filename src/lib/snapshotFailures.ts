@@ -87,7 +87,41 @@ function errorMessage(error: unknown): string {
 // Strips absolute directories (POSIX or Windows) so the user's machine layout never leaves the CLI.
 export function stripLocalPaths(text: string): string {
     // Segments may contain spaces (e.g. C:\Users\John Doe\), so only line breaks and quoting characters end a segment.
-    return text.replace(/(?:[A-Za-z]:)?(?:[\\/][^\\/:()'"\r\n]+)+[\\/]/g, '<path>/');
+    // URLs are matched first and kept as they are, so a web address is not mistaken for a directory.
+    return text.replace(/(https?:\/\/[^\s"')]+)|(?:[A-Za-z]:)?(?:[\\/][^\\/:()'"\r\n]+)+[\\/]/g, (match, url) => url ? url : '<path>/');
+}
+
+const REDACTED = '<redacted>';
+const SECRET_NAME = '[\\w-]*(?:token|access[-_]?key|api[-_]?key|secret|password|authorization)[\\w-]*';
+
+// Removes what must not reach the terminal or the dashboard: local paths, credentials (the known values and anything
+// written as key=value or --flag value), signed URL query strings, LambdaTest internal hosts and private network addresses.
+export function sanitizeErrorText(text: string, secrets: string[] = []): string {
+    let clean = text;
+    for (const secret of secrets) {
+        if (typeof secret === 'string' && secret.length >= 6) clean = clean.split(secret).join(REDACTED);
+    }
+    clean = clean
+        // A serialized request/response object (headers, config) is never useful to the user.
+        .replace(/\{[^\n]*"(?:config|headers)"[^\n]*\}/g, '<request details removed>')
+        .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/g, `$1 ${REDACTED}`)
+        .replace(new RegExp(`("?${SECRET_NAME}"?\\s*[:=]\\s*"?)[^\\s"',&}]+`, 'gi'), `$1${REDACTED}`)
+        // Only a real flag ("--token x"), not a word that ends in one ("access-token header").
+        .replace(new RegExp(`(?<![\\w-])(--?${SECRET_NAME})(\\s+)(?!-)[^\\s'"]+`, 'gi'), `$1$2${REDACTED}`)
+        .replace(/(https?:\/\/[^\s?#"']+)\?[^\s"')]+/g, `$1?${REDACTED}`)
+        .replace(/(?:https?:\/\/)?(?:[\w-]+\.)*lambdatestinternal\.com(?::\d+)?(?:\/[^\s"')]*)?/gi, '<SmartUI service>')
+        .replace(/https?:\/\/(?:[\w-]+\.)*(?:[\w-]*api[\w-]*|stage[\w-]*)\.lambdatest\.com(?::\d+)?(?:\/[^\s"')]*)?/gi, '<SmartUI service>')
+        .replace(/\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?::\d+)?\b/g, '<internal address>');
+    return stripLocalPaths(clean);
+}
+
+// Credential values the CLI holds, so they are removed even when an error quotes them without a key name.
+export function knownSecrets(ctx?: Context, sessionId?: string): string[] {
+    const env: any = ctx?.env || {};
+    const client: any = ctx?.client || {};
+    const caps: any = sessionId ? ctx?.sessionCapabilitiesMap?.get(sessionId) : undefined;
+    return [env.PROJECT_TOKEN, env.LT_ACCESS_KEY, env.BASIC_AUTH_PASSWORD, env.FIGMA_TOKEN, client.projectToken, client.accessKey, caps?.projectToken]
+        .filter((value): value is string => typeof value === 'string' && value !== '');
 }
 
 export function isWarning(reason: FailureReason): boolean {
@@ -126,10 +160,10 @@ function resolveTarget(ctx: Context, sessionId?: string): { buildId: string; pro
     return { buildId: ctx.build?.id || '', projectToken: '' };
 }
 
-function buildTrace(failure: SnapshotFailure, message: string): string {
+function buildTrace(failure: SnapshotFailure, message: string, secrets: string[]): string {
     const stack = failure.error instanceof Error && STACK_TRACE_REASONS.has(failure.reason) ? failure.error.stack : undefined;
     // Playwright's call log carries terminal colour codes, which read as junk on the dashboard.
-    return stripLocalPaths(stack || failure.detail || message).replace(/\u001b\[[0-9;]*m/g, '').slice(0, MAX_TRACE_LENGTH);
+    return sanitizeErrorText(stack || failure.detail || message, secrets).replace(/\u001b\[[0-9;]*m/g, '').slice(0, MAX_TRACE_LENGTH);
 }
 
 // The title is the first non-empty line; multi-line errors (e.g. Playwright's install banner) keep their full text in trace.
@@ -138,12 +172,12 @@ export function firstLine(text: string): string {
     return line ? line.trim() : text;
 }
 
-function buildReport(failure: SnapshotFailure, target: { buildId: string; projectToken: string }): FailureReport {
+function buildReport(failure: SnapshotFailure, target: { buildId: string; projectToken: string }, secrets: string[]): FailureReport {
     const message = errorMessage(failure.error) || 'Unknown error';
     const payload: Record<string, any> = {
         buildId: target.buildId,
-        snapshotError: stripLocalPaths(failure.title || firstLine(message)),
-        trace: buildTrace(failure, message),
+        snapshotError: sanitizeErrorText(failure.title || firstLine(message), secrets),
+        trace: buildTrace(failure, message, secrets),
         type: isWarning(failure.reason) ? WARNING_TYPE : ERROR_TYPE,
         reason: failure.reason,
         statusCode: FAILURE_STATUS_CODE[failure.reason],
@@ -183,11 +217,25 @@ function enqueue(ctx: Context, failure: SnapshotFailure, allowDefer: boolean): v
         }
         return;
     }
-    send(ctx, buildReport(failure, target));
+    send(ctx, buildReport(failure, target, knownSecrets(ctx, failure.sessionId)));
+}
+
+// One red line per error, in the same "[task:error]" form the yellow warnings use, carrying the text the Issues tab shows.
+export function failureLogLine(failure: SnapshotFailure, secrets: string[] = []): string {
+    const message = errorMessage(failure.error) || 'Unknown error';
+    const title = sanitizeErrorText(failure.title || firstLine(message), secrets).replace(/[.;:\s]+$/, '');
+    const variant = [failure.browser, failure.viewport].filter(Boolean).join(', ');
+    const name = typeof failure.snapshotName === 'string' ? failure.snapshotName.trim() : '';
+    const subject = name ? `Snapshot ${name}${variant ? ` (${variant})` : ''}: ` : '';
+    const detail = failure.detail ? ` ${sanitizeErrorText(firstLine(failure.detail), secrets)}` : '';
+    return `${subject}${title}.${detail}`;
 }
 
 export function reportSnapshotFailure(ctx: Context, failure: SnapshotFailure): void {
     try {
+        if (!isWarning(failure.reason)) {
+            ctx?.log?.error(failureLogLine(failure, knownSecrets(ctx, failure.sessionId)));
+        }
         if (!ctx?.client) return;
         enqueue(ctx, failure, true);
     } catch (error: any) {
@@ -258,8 +306,8 @@ export async function flushSnapshotFailures(ctx: Context): Promise<void> {
 
 // A duplicate name is skipped so it does not overwrite the screenshot that already has that name.
 export function reportDuplicateName(ctx: Context, name: string, sessionId?: string): void {
+    // reportSnapshotFailure prints the red terminal line, so nothing is logged here.
     const message = `Skipping duplicate SmartUI snapshot '${name}'. Give each snapshot a unique name.`;
-    ctx.log.warn(message);
     reportSnapshotFailure(ctx, {
         reason: 'DUPLICATE_NAME',
         error: message,

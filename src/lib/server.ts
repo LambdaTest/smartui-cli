@@ -7,7 +7,7 @@ import { Logger } from 'winston'
 import { validateSnapshot, snapshotValidationError } from './schemaValidation.js'
 import { pingIntervalId, startPollingForTunnel, stopTunnelHelper, isTunnelPolling, warnUnsentSnapshots, dedupeSnapshotSelectors } from './utils.js';
 import constants from './constants.js';
-import { reportSnapshotFailure, reportSnapshotWarnings, flushSnapshotFailures, FAILURE_REASON, FailureReason } from './snapshotFailures.js';
+import { reportSnapshotFailure, reportSnapshotWarnings, flushSnapshotFailures, FAILURE_REASON, FailureReason, sanitizeErrorText, knownSecrets } from './snapshotFailures.js';
 var fp = require("find-free-port")
 
 const uploadDomToS3ViaEnv = process.env.USE_LAMBDA_INTERNAL || false;
@@ -202,7 +202,8 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 				sessionId: failedSnapshot?.options?.sessionId,
 			});
 			replyCode = 500;
-			replyBody = { error: { message: error.message } }
+			// The SDK prints this in the user's test output, so it gets the same clean-up as the terminal line.
+			replyBody = { error: { message: sanitizeErrorText(String(error?.message ?? ''), knownSecrets(ctx, failedSnapshot?.options?.sessionId)) } }
 		}
 
 		return reply.code(replyCode).send(replyBody);
