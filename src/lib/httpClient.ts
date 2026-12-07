@@ -472,6 +472,20 @@ export default class httpClient {
     
     
 
+    reportSnapshotFailure(ctx: Context, projectToken: string, payload: Record<string, any>) {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (projectToken) {
+            headers.projectToken = projectToken;
+        }
+        return this.request({
+            url: '/upload/failed/snapshot',
+            method: 'POST',
+            headers,
+            timeout: 10000,
+            data: payload
+        }, ctx.log);
+    }
+
     uploadScreenshot(
         { id: buildId, name: buildName, baseline }: Build,
         ssPath: string, ssName: string, browserName: string, viewport: string, url: string = '', log: Logger, discoveryErrors?: DiscoveryErrors, ctx?: Context
@@ -506,12 +520,13 @@ export default class httpClient {
                 log.debug(`${ssName} for ${browserName} ${viewport} uploaded successfully`);
             })
             .catch(error => {
-                log.error(`Unable to upload screenshot ${JSON.stringify(error)}`)
+                // Only the message: the serialized axios error carries the request config, including the projectToken header.
+                log.debug(`Unable to upload screenshot: ${error?.message}`)
                 if (error && error.response && error.response.data && error.response.data.error) {
                     throw new Error(error.response.data.error.message);
                 }
                 if (error) {
-                    throw new Error(JSON.stringify(error));
+                    throw new Error(error.message || 'Unable to upload screenshot');
                 }
             })
     }

@@ -1,5 +1,5 @@
 import { Snapshot, WebStaticConfig, FigmaDesignConfig } from '../types.js'
-import Ajv, { JSONSchemaType } from 'ajv'
+import Ajv, { ErrorObject, JSONSchemaType } from 'ajv'
 import addErrors from 'ajv-errors'
 import constants from './constants.js'
 
@@ -1134,6 +1134,85 @@ const FigmaAppConfigSchema: JSONSchemaType<Object> = {
 export const validateConfig = ajv.compile(ConfigSchema);
 export const validateWebStaticConfig = ajv.compile(WebStaticConfigSchema);
 export const validateSnapshot = ajv.compile(SnapshotSchema);
+
+const GENERIC_SNAPSHOT_ERROR = 'Invalid snapshot';
+
+// The schema node an ajv instancePath points at, so hints can list the keys it accepts.
+const snapshotSchemaAt = (instancePath: string): any =>
+    instancePath.split('/').filter(Boolean).reduce((node: any, key) => node?.properties?.[key], SnapshotSchema);
+
+const describeValue = (value: unknown): string => {
+    const shown = JSON.stringify(value);
+    const type = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+    return shown && shown.length <= 40 ? `${type} ${shown}` : type;
+};
+
+interface SnapshotSchemaProblem {
+    reason: string;
+    hint: string;
+}
+
+const describeSnapshotSchemaError = (error: ErrorObject, snapshot: any): SnapshotSchemaProblem => {
+    const segments = error.instancePath.split('/').filter(Boolean);
+    const field = segments.slice(1).join('.');
+    const target = field ? `option '${field}'` : 'options';
+    const value = segments.reduce((node: any, key) => node?.[key], snapshot);
+    switch (error.keyword) {
+        case 'additionalProperties': {
+            const unknown = error.params.additionalProperty;
+            return {
+                reason: field ? `${target} has unknown property '${unknown}'` : `unknown option '${unknown}'`,
+                hint: `'${unknown}' is not a supported ${field ? `property of ${field}` : 'snapshot option'}.` +
+                    ' Check the option name against the SmartUI snapshot options, or remove it.',
+            };
+        }
+        case 'type': {
+            const expected = [].concat(error.params.type).join(' or ');
+            const keys = Object.keys(snapshotSchemaAt(error.instancePath)?.properties || {});
+            return {
+                reason: `${target} must be of type ${expected}`,
+                hint: `${field || 'options'} received ${describeValue(value)}, but expects ${expected === 'object' && keys.length ? `an object with any of: ${keys.join(', ')}` : `a ${expected}`}.`,
+            };
+        }
+        case 'enum':
+            return {
+                reason: `${target} must be one of ${error.params.allowedValues.join(', ')}`,
+                hint: `${field} received ${describeValue(value)}.`,
+            };
+        case 'required':
+            return { reason: `${target} is missing '${error.params.missingProperty}'`, hint: '' };
+        default:
+            return { reason: `${target} ${error.message}`, hint: '' };
+    }
+};
+
+// TE-27113: the schema's root errorMessage hides which option failed, so rebuild it from the underlying ajv errors.
+// message is the issue title (issues group by it); detail is the description shown under it.
+export const snapshotValidationError = (errors: ErrorObject[] | null | undefined, snapshot?: any): { message: string; detail: string } => {
+    const first = errors?.[0];
+    if (!first) return { message: GENERIC_SNAPSHOT_ERROR, detail: '' };
+    if (first.message !== GENERIC_SNAPSHOT_ERROR) return { message: first.message, detail: '' };
+
+    const underlying: ErrorObject[] = first.params?.errors || [];
+    const optionErrors = underlying.filter(e => e.instancePath.startsWith('/options'));
+    if (optionErrors.length) {
+        const problems = optionErrors.map(e => describeSnapshotSchemaError(e, snapshot));
+        return {
+            message: `Invalid snapshot options; ${[...new Set(problems.map(p => p.reason))].join(', ')}`,
+            detail: [...new Set(problems.map(p => p.hint).filter(Boolean))].join(' '),
+        };
+    }
+    const rootReasons = underlying.map(e =>
+        e.keyword === 'additionalProperties'
+            ? `unknown field '${e.params.additionalProperty}'`
+            : `${e.instancePath.split('/').filter(Boolean).join('.') || 'snapshot'} ${e.message}`
+    );
+    return {
+        message: rootReasons.length ? `${GENERIC_SNAPSHOT_ERROR}; ${[...new Set(rootReasons)].join(', ')}` : GENERIC_SNAPSHOT_ERROR,
+        detail: '',
+    };
+};
+
 export const validateFigmaDesignConfig = ajv.compile(FigmaDesignConfigSchema);
 export const validateWebFigmaConfig = ajv.compile(FigmaWebConfigSchema);
 export const validateAppFigmaConfig = ajv.compile(FigmaAppConfigSchema);
