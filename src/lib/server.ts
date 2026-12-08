@@ -4,9 +4,10 @@ import fastify, { FastifyInstance, RouteShorthandOptions } from 'fastify';
 import { readFileSync, truncate } from 'fs'
 import { Context } from '../types.js'
 import { Logger } from 'winston'
-import { validateSnapshot } from './schemaValidation.js'
+import { validateSnapshot, snapshotValidationError } from './schemaValidation.js'
 import { pingIntervalId, startPollingForTunnel, stopTunnelHelper, isTunnelPolling, warnUnsentSnapshots, dedupeSnapshotSelectors } from './utils.js';
 import constants from './constants.js';
+import { reportSnapshotFailure, reportSnapshotWarnings, flushSnapshotFailures, FAILURE_REASON, FailureReason, sanitizeErrorText, knownSecrets } from './snapshotFailures.js';
 var fp = require("find-free-port")
 
 const uploadDomToS3ViaEnv = process.env.USE_LAMBDA_INTERNAL || false;
@@ -77,19 +78,31 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 	server.post('/snapshot', opts, async (request, reply) => {
 		let replyCode: number;
 		let replyBody: Record<string, any>;
+		let failureReason: FailureReason = FAILURE_REASON.INVALID_SNAPSHOT;
 		ctx.snapshotsReceived = (ctx.snapshotsReceived || 0) + 1;
 
 		try {
 			let { snapshot, testType } = request.body;
 			const selectorWarnings = dedupeSnapshotSelectors(snapshot);
 			selectorWarnings.forEach(warning => ctx.log.warn(warning));
-			if (!validateSnapshot(snapshot)) throw new Error(validateSnapshot.errors[0].message);
+			if (!validateSnapshot(snapshot)) {
+				const { message, detail } = snapshotValidationError(validateSnapshot.errors, snapshot);
+				throw Object.assign(new Error(message), { detail });
+			}
+			// SmartUI stores names as 3-byte UTF-8, so a name with emoji would be dropped later without any error.
+			if (typeof snapshot?.name === 'string' && /[\u{10000}-\u{10FFFF}]/u.test(snapshot.name)) {
+				throw Object.assign(new Error('Invalid snapshot name; emoji are not supported in snapshot names'), {
+					detail: 'Remove emoji and other symbols outside the Basic Multilingual Plane from the snapshot name.',
+				});
+			}
 
 			if (snapshot?.options?.approvalThreshold !== undefined && snapshot?.options?.rejectionThreshold !== undefined) {
 				if (snapshot?.options?.rejectionThreshold <= snapshot?.options?.approvalThreshold) {
+					failureReason = FAILURE_REASON.INVALID_THRESHOLD;
 					throw new Error(`Invalid snapshot options; rejectionThreshold (${snapshot.options.rejectionThreshold}) must be greater than approvalThreshold (${snapshot.options.approvalThreshold})`);
 				}
 			}
+			failureReason = FAILURE_REASON.SNAPSHOT_QUEUE_FAILED;
 			snapshot.name = snapshot?.name?.trim();
 
 			// Fetch sessionId from snapshot options if present
@@ -154,6 +167,8 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 					process.env.SMARTUI_BUILD_ID = capsBuildId;
 				}
 			}
+			// After the caps lookup, so a session's first snapshot reports against its caps build like the screenshot does.
+			reportSnapshotWarnings(ctx, selectorWarnings, snapshot.name, sessionId);
 
 			ctx.testType = testType;
 
@@ -178,8 +193,17 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 			replyBody = { data: { message: "success", warnings: selectorWarnings } };
 		} catch (error: any) {
 			ctx.log.debug(`snapshot failed; ${error}`)
+			const failedSnapshot = (request.body as any)?.snapshot;
+			reportSnapshotFailure(ctx, {
+				reason: failureReason,
+				error,
+				detail: error?.detail,
+				snapshotName: failedSnapshot?.name,
+				sessionId: failedSnapshot?.options?.sessionId,
+			});
 			replyCode = 500;
-			replyBody = { error: { message: error.message } }
+			// The SDK prints this in the user's test output, so it gets the same clean-up as the terminal line.
+			replyBody = { error: { message: sanitizeErrorText(String(error?.message ?? ''), knownSecrets(ctx, failedSnapshot?.options?.sessionId)) } }
 		}
 
 		return reply.code(replyCode).send(replyBody);
@@ -203,6 +227,7 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 				}, 1000);
 			})
 			warnUnsentSnapshots(ctx);
+			await flushSnapshotFailures(ctx);
 			let buildUrls = `build url: ${ctx.build.url}\n`;
 
 			for (const [sessionId, capabilities] of ctx.sessionCapabilitiesMap.entries()) {

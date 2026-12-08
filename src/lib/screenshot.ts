@@ -6,6 +6,50 @@ import * as utils from "./utils.js"
 import constants from './constants.js'
 import chalk from 'chalk';
 import sharp from 'sharp';
+import { reportSnapshotFailure } from './snapshotFailures.js';
+
+// Turns a Playwright navigation error into a plain title and a hint; the URL stays out of the title so the same failure groups across URLs.
+// Chromium and Firefox word the same network failure differently, so both spellings are matched.
+const CAPTURE_ERROR_HINTS: Array<{ pattern: RegExp, title: string, hint: string }> = [
+    { pattern: /ERR_NAME_NOT_RESOLVED|NS_ERROR_UNKNOWN_HOST/i, title: 'Host could not be resolved', hint: 'Check the URL, and make sure the machine running the CLI can open it.' },
+    { pattern: /ERR_CONNECTION_REFUSED|NS_ERROR_CONNECTION_REFUSED/i, title: 'Connection refused', hint: 'Check that the server is running and listening on this host and port.' },
+    { pattern: /ERR_UNSAFE_PORT|NS_ERROR_PORT_ACCESS_NOT_ALLOWED/i, title: 'Port blocked by the browser', hint: 'Browsers refuse some ports (such as 9, 25 or 6000) for safety. Serve the page on a different port.' },
+    { pattern: /ERR_CONNECTION_TIMED_OUT|ERR_TIMED_OUT|NS_ERROR_NET_TIMEOUT/i, title: 'Connection timed out', hint: 'Check that the host is reachable from this machine, or use a tunnel for private sites.' },
+    { pattern: /ERR_CERT_|SSL_ERROR_|SEC_ERROR_|NS_ERROR_NET_INADEQUATE_SECURITY/i, title: 'SSL certificate error', hint: 'Fix the certificate, or set ignoreHTTPSErrors to true in the config for test sites.' },
+];
+
+export function describeCaptureError(error: any, pageOptions: { waitUntil: string, timeout: number }): { title: string, detail: string } | undefined {
+    const message = error?.message || String(error);
+    if (/Timeout \d+ms exceeded/i.test(message) && /goto|navigat/i.test(message)) {
+        return {
+            title: `Page did not finish loading within ${Math.round(pageOptions.timeout / 1000)}s`,
+            detail: `The page never fired the '${pageOptions.waitUntil}' event, so no screenshot was taken. Increase waitForPageRender in the config, or set pageEvent to 'domcontentloaded' for this URL.`,
+        };
+    }
+    const match = CAPTURE_ERROR_HINTS.find(({ pattern }) => pattern.test(message));
+    return match ? { title: match.title, detail: match.hint } : undefined;
+}
+
+// TE-38735/TE-38729: a browser/viewport that fails during `smartui capture` is reported, so the missing variant is listed in the Issues tab.
+function reportCaptureFailure(ctx: Context, name: string, browserName: string, viewportString: string, error: any, pageOptions: { waitUntil: string, timeout: number }): void {
+    const described = describeCaptureError(error, pageOptions);
+    reportSnapshotFailure(ctx, {
+        reason: 'CAPTURE_FAILED',
+        error,
+        title: described?.title,
+        detail: described?.detail,
+        snapshotName: name,
+        browser: browserName,
+        viewport: viewportString,
+    });
+}
+
+// The terminal line for a URL that failed in every browser names the reason, instead of a bare cross.
+function failedOutputLine(ctx: Context, name: string, error: any): string {
+    const pageOptions = { waitUntil: 'load', timeout: ctx.config.waitForPageRender || constants.DEFAULT_PAGE_LOAD_TIMEOUT };
+    const reason = describeCaptureError(error, pageOptions)?.title;
+    return `${chalk.gray(name)} ${chalk.red('\u{2717}')}${reason ? ` ${chalk.red(reason)}` : ''}\n`;
+}
 
 async function getMaxPageHeight(page: Page): Promise<number> {
     return await page.evaluate(() => {
@@ -134,6 +178,7 @@ async function captureScreenshotsForConfig(
         ctx.log.debug(`Failed resolving tunnel/proxy details: ${e}`);
     }
     let page: Page;
+    let viewportFailuresReported = false;
     if (!ctx.env.DO_NOT_USE_USER_AGENT) {
       if (browserName == constants.CHROME)
         contextOptions.userAgent = constants.CHROME_USER_AGENT;
@@ -379,15 +424,23 @@ async function captureScreenshotsForConfig(
             } catch (viewportError) {
                 ctx.log.debug(`screenshot capture failed for viewport ${viewportString} on ${browserName} for URL ${url}; error: ${viewportError}`);
                 viewportErrors.push({ viewportString, error: viewportError });
+                reportCaptureFailure(ctx, name, browserName, viewportString, viewportError, pageOptions);
             }
         }
 
         if (viewportErrors.length === renderViewports.length) {
+            viewportFailuresReported = true;
             throw new Error(`captureScreenshotsForConfig failed for browser ${browserName}; all viewports failed. First error: ${viewportErrors[0]?.error}`);
         } else if (viewportErrors.length > 0) {
             ctx.log.warn(`${viewportErrors.length}/${renderViewports.length} viewport(s) failed for browser ${browserName} on URL ${url}: ${viewportErrors.map(e => e.viewportString).join(', ')}`);
         }
     } catch (error) {
+        // A failure before the viewport loop (e.g. the first page load timing out) loses every viewport of this browser.
+        if (!viewportFailuresReported) {
+            for (const { viewportString } of renderViewports) {
+                reportCaptureFailure(ctx, name, browserName, viewportString, error, pageOptions);
+            }
+        }
         throw new Error(`captureScreenshotsForConfig failed for browser ${browserName}; error: ${error}`);
     } finally {
         // A crashed target never resolves close(), which would strand this capture and block
@@ -410,14 +463,16 @@ async function captureScreenshotsAsync(
     ctx: Context,
     staticConfig: Record<string, any>,
     browsers: Record<string, Browser>
-): Promise<void> {
+): Promise<string[]> {
     let capturePromises: Array<Promise<void>> = [];
+    let captureBrowsers: string[] = [];
 
     // capture screenshots for web config
     if (ctx.config.web) {
         for (let browserName of ctx.config.web.browsers) {
             let webRenderViewports = utils.getWebRenderViewports(ctx);
             capturePromises.push(captureScreenshotsForConfig(ctx, browsers, staticConfig, browserName, webRenderViewports))
+            captureBrowsers.push(browserName);
         }
     }
     // capture screenshots for mobile config
@@ -425,9 +480,11 @@ async function captureScreenshotsAsync(
         let mobileRenderViewports = utils.getMobileRenderViewports(ctx);
         if (mobileRenderViewports[constants.MOBILE_OS_IOS].length) {
             capturePromises.push(captureScreenshotsForConfig(ctx, browsers, staticConfig, constants.SAFARI, mobileRenderViewports[constants.MOBILE_OS_IOS]))
+            captureBrowsers.push(constants.SAFARI);
         }
         if (mobileRenderViewports[constants.MOBILE_OS_ANDROID].length) {
             capturePromises.push(captureScreenshotsForConfig(ctx, browsers, staticConfig, constants.CHROME, mobileRenderViewports[constants.MOBILE_OS_ANDROID]))
+            captureBrowsers.push(constants.CHROME);
         }
     }
 
@@ -440,30 +497,55 @@ async function captureScreenshotsAsync(
     if (failures.length === results.length) {
         throw new Error(`All browser captures failed for ${staticConfig.name}: ${failures.map(f => f.reason).join('; ')}`);
     }
+    return captureBrowsers.filter((_, index) => results[index].status === 'rejected');
 }
 
 async function captureScreenshotsSync(
     ctx: Context,
     staticConfig: Record<string, any>,
     browsers: Record<string, Browser>
-): Promise<void> {
+): Promise<string[]> {
+    // One failing browser no longer stops the others, matching the parallel path; the URL fails only if every browser does.
+    const attempted: string[] = [];
+    const failed: Array<{ browserName: string, error: any }> = [];
+    const attempt = async (browserName: string, viewports: Array<Record<string, any>>) => {
+        attempted.push(browserName);
+        try {
+            await captureScreenshotsForConfig(ctx, browsers, staticConfig, browserName, viewports);
+        } catch (error) {
+            failed.push({ browserName, error });
+        }
+    };
     // capture screenshots for web config
     if (ctx.config.web) {
         for (let browserName of ctx.config.web.browsers) {
             let webRenderViewports = utils.getWebRenderViewports(ctx);
-            await captureScreenshotsForConfig(ctx, browsers, staticConfig, browserName, webRenderViewports);
+            await attempt(browserName, webRenderViewports);
         }
     }
     // capture screenshots for mobile config
     if (ctx.config.mobile) {
         let mobileRenderViewports = utils.getMobileRenderViewports(ctx);
         if (mobileRenderViewports[constants.MOBILE_OS_IOS].length) {
-            await captureScreenshotsForConfig(ctx, browsers, staticConfig, constants.SAFARI, mobileRenderViewports[constants.MOBILE_OS_IOS]);
+            await attempt(constants.SAFARI, mobileRenderViewports[constants.MOBILE_OS_IOS]);
         }
         if (mobileRenderViewports[constants.MOBILE_OS_ANDROID].length) {
-            await captureScreenshotsForConfig(ctx, browsers, staticConfig, constants.CHROME, mobileRenderViewports[constants.MOBILE_OS_ANDROID]);
+            await attempt(constants.CHROME, mobileRenderViewports[constants.MOBILE_OS_ANDROID]);
         }
     }
+    if (failed.length > 0) {
+        ctx.log.debug(`${failed.length}/${attempted.length} browser capture(s) failed for ${staticConfig.name}: ${failed.map(f => f.error).join('; ')}`);
+    }
+    if (attempted.length > 0 && failed.length === attempted.length) {
+        throw new Error(`All browser captures failed for ${staticConfig.name}: ${failed.map(f => f.error).join('; ')}`);
+    }
+    return failed.map(f => f.browserName);
+}
+
+// A URL captured in some browsers but not others is not a clean success, so the terminal names the browsers that failed.
+function capturedOutputLine(name: string, failedBrowsers: string[]): string {
+    if (!failedBrowsers.length) return `${chalk.gray(name)} ${chalk.green('\u{2713}')}\n`;
+    return `${chalk.gray(name)} ${chalk.yellow('!')} ${chalk.yellow(`failed in ${failedBrowsers.join(', ')}; see the Issues tab`)}\n`;
 }
 
 export async function captureScreenshots(ctx: Context): Promise<Record<string, any>> {
@@ -472,6 +554,7 @@ export async function captureScreenshots(ctx: Context): Promise<Record<string, a
 
     let browsers: Record<string, Browser> = {};
     let capturedScreenshots: number = 0;
+    let partialScreenshots: number = 0;
     let output: string = '';
 
     try {
@@ -484,16 +567,18 @@ export async function captureScreenshots(ctx: Context): Promise<Record<string, a
 
     for (let staticConfig of ctx.webStaticConfig) {
         try {
-            if (ctx.options.parallel) await captureScreenshotsAsync(ctx, staticConfig, browsers);
-            else await captureScreenshotsSync(ctx, staticConfig, browsers);
+            const failedBrowsers = ctx.options.parallel
+                ? await captureScreenshotsAsync(ctx, staticConfig, browsers)
+                : await captureScreenshotsSync(ctx, staticConfig, browsers);
+            if (failedBrowsers.length) partialScreenshots++;
 
             utils.delDir(`screenshots/${staticConfig.name.toLowerCase().replace(/\s/g, '_')}`);
-            output += (`${chalk.gray(staticConfig.name)} ${chalk.green('\u{2713}')}\n`);
+            output += capturedOutputLine(staticConfig.name, failedBrowsers);
             ctx.task.output = output;
             capturedScreenshots++;
         } catch (error) {
             ctx.log.debug(`captureScreenshots failed for ${JSON.stringify(staticConfig)}; error: ${error}`);
-            output += `${chalk.gray(staticConfig.name)} ${chalk.red('\u{2717}')}\n`;
+            output += failedOutputLine(ctx, staticConfig.name, error);
             ctx.task.output = output;
         }
     }
@@ -501,7 +586,7 @@ export async function captureScreenshots(ctx: Context): Promise<Record<string, a
     await utils.closeBrowsers(browsers);
     utils.delDir('screenshots');
 
-    return { capturedScreenshots, output };
+    return { capturedScreenshots, partialScreenshots, output };
 }
 
 function getImageDimensions(filePath: string): { width: number, height: number } | null {
@@ -577,7 +662,13 @@ export async function uploadScreenshots(ctx: Context): Promise<void> {
                     const isValid = await isAllowedImage(filePath);
 
                     if (!isValid) {
-                        ctx.log.info(`File ${filePath} is not a valid ${fileExtension} image or is corrupted. Skipping.`);
+                        reportSnapshotFailure(ctx, {
+                            reason: 'INVALID_IMAGE',
+                            error: `File ${relativeFilePath} is not a valid ${fileExtension} image or is corrupted`,
+                            title: `File skipped: not a valid ${fileExtension} image or the file is corrupted`,
+                            detail: `${relativeFilePath} was not uploaded. Replace it with a valid ${fileExtension} image and upload again.`,
+                            snapshotName: relativeFilePath,
+                        });
                         continue;
                     }
 
@@ -609,7 +700,18 @@ export async function uploadScreenshots(ctx: Context): Promise<void> {
                     ctx.log.info(`${filePath} : uploaded successfully`)
                     noOfScreenshots++;
                 } else {
-                    ctx.log.info(`File ${filePath} has invalid file extension: ${fileExtension}. Skipping`)
+                    // Hidden files such as .DS_Store are never meant as screenshots, so they would only add noise to the Issues tab.
+                    if (file.startsWith('.')) {
+                        ctx.log.info(`File ${filePath} has invalid file extension: ${fileExtension}. Skipping`)
+                    } else {
+                        reportSnapshotFailure(ctx, {
+                            reason: 'UNSUPPORTED_FILE',
+                            error: `File ${relativeFilePath} has unsupported file type ${fileExtension || '(none)'}`,
+                            title: `File skipped: unsupported file type ${fileExtension || '(no extension)'}`,
+                            detail: `${relativeFilePath} was not uploaded. Only ${allowedExtensions.join(', ')} files are uploaded.`,
+                            snapshotName: relativeFilePath,
+                        });
+                    }
                 }
             }
         }
@@ -657,21 +759,23 @@ export async function captureScreenshotsConcurrent(ctx: Context): Promise<Record
     //Divide the URLs into chunks
     let staticURLChunks = splitURLs(ctx.webStaticConfig, urlsPerInstance);
     let totalCapturedScreenshots: number = 0;
+    let totalPartialScreenshots: number = 0;
     let output: any = '';
 
     const responses = await Promise.all(staticURLChunks.map(async (urlConfig) => {
-        let { capturedScreenshots, finalOutput } = await processChunk(ctx, urlConfig);
-        return { capturedScreenshots, finalOutput };
+        let { capturedScreenshots, partialScreenshots, finalOutput } = await processChunk(ctx, urlConfig);
+        return { capturedScreenshots, partialScreenshots, finalOutput };
     }));
 
     responses.forEach((response: Record<string, any>) => {
         totalCapturedScreenshots += response.capturedScreenshots;
+        totalPartialScreenshots += response.partialScreenshots;
         output += response.finalOutput;
     });
 
     utils.delDir('screenshots');
 
-    return { totalCapturedScreenshots, output };
+    return { totalCapturedScreenshots, totalPartialScreenshots, output };
 }
 
 function splitURLs(arr: any, chunkSize: number) {
@@ -686,6 +790,7 @@ async function processChunk(ctx: Context, urlConfig: Array<Record<string, any>>)
 
     let browsers: Record<string, Browser> = {};
     let capturedScreenshots: number = 0;
+    let partialScreenshots: number = 0;
     let finalOutput: string = '';
 
     try {
@@ -698,23 +803,24 @@ async function processChunk(ctx: Context, urlConfig: Array<Record<string, any>>)
 
     for (let staticConfig of urlConfig) {
         try {
-            await captureScreenshotsAsync(ctx, staticConfig, browsers);
+            const failedBrowsers = await captureScreenshotsAsync(ctx, staticConfig, browsers);
+            if (failedBrowsers.length) partialScreenshots++;
 
             utils.delDir(`screenshots/${staticConfig.name.toLowerCase().replace(/\s/g, '_')}`);
-            let output = (`${chalk.gray(staticConfig.name)} ${chalk.green('\u{2713}')}\n`);
+            let output = capturedOutputLine(staticConfig.name, failedBrowsers);
             ctx.task.output = ctx.task.output ? ctx.task.output + output : output;
             finalOutput += output;
             capturedScreenshots++;
         } catch (error) {
             ctx.log.debug(`screenshot capture failed for ${JSON.stringify(staticConfig)}; error: ${error}`);
-            let output = `${chalk.gray(staticConfig.name)} ${chalk.red('\u{2717}')}\n`;
+            let output = failedOutputLine(ctx, staticConfig.name, error);
             ctx.task.output += output;
             finalOutput += output;
         }
     }
 
     await utils.closeBrowsers(browsers);
-    return { capturedScreenshots, finalOutput };
+    return { capturedScreenshots, partialScreenshots, finalOutput };
 }
 
 async function executeDocumentScripts(ctx: Context, page: Page, actionType: string, script: string) {

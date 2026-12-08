@@ -92,8 +92,8 @@ command
             await tasks.run(ctx);
         } catch (error) {
             console.log('\nRefer docs: https://www.lambdatest.com/support/docs/smart-visual-regression-testing/');
-            process.exitCode = 1;
-            throw new Error();
+            // Exit directly: a throw here becomes an unhandled rejection and Node prints its stack trace.
+            process.exit(1);
         }
 
     })
