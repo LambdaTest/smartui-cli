@@ -1,12 +1,11 @@
 import { Context } from '../types.js';
 
-// Reports snapshot failures and warnings raised inside the CLI to SmartUI (TE-27113), so the build page
-// can show which screenshots are missing or degraded and why. Reporting is best effort: it never throws
-// and never changes the user's output or exit code.
+// Reports snapshot failures raised inside the CLI to SmartUI (TE-27113), so the build page can show which
+// screenshots are missing and why. Warnings are only printed in the terminal, not reported. Reporting is best
+// effort: it never throws and never changes the user's output or exit code.
 
-// smartui_errors.type: every failure is cli-error and every warning is cli-warning; the status code says which step raised it.
+// smartui_errors.type: every failure is cli-error; the status code says which step raised it.
 export const ERROR_TYPE = 'cli-error';
-export const WARNING_TYPE = 'cli-warning';
 
 // Status codes back the "How to fix?" links on the dashboard: SUI-E for failures, SUI-W for warnings.
 export const FAILURE_STATUS_CODE = {
@@ -130,29 +129,6 @@ export function isWarning(reason: FailureReason): boolean {
     return FAILURE_STATUS_CODE[reason].startsWith('SUI-W');
 }
 
-// Maps a warning title (from warningTitle, so the snapshot name cannot match a pattern) to its reason; the strings come from
-// processSnapshot.ts and dedupeSnapshotSelectors. The duplicate check runs first because its text can name any selector group.
-export function classifySnapshotWarning(warning: string): FailureReason {
-    if (/listed more than once/i.test(warning)) return 'DUPLICATE_SELECTOR';
-    if (/no element found for ignoreColors selector/i.test(warning)) return 'IGNORE_COLORS_SELECTOR_NOT_FOUND';
-    if (/scrollableElement/i.test(warning)) return 'SCROLLABLE_ELEMENT';
-    if (/no element found for selector/i.test(warning)) return 'SELECTOR_NOT_FOUND';
-    if (/coordinates may not be accurate/i.test(warning)) return 'COORDINATES_INACCURATE';
-    if (/coordinate/i.test(warning)) return 'INVALID_COORDINATES';
-    if (/customCSS|CSS validation/i.test(warning)) return 'CUSTOM_CSS';
-    return 'SNAPSHOT_WARNING';
-}
-
-// Warning text starts with "for snapshot <name> viewport <vp>, "; dropping it lets the same warning group across snapshots.
-export function warningTitle(warning: string): { title: string; viewport?: string } {
-    const match = warning.match(/^for snapshot [\s\S]+? viewport ([^,]+?), ([\s\S]+)$/)
-        || warning.match(/^for snapshot [\s\S]+?, ([\s\S]+)$/)
-        || warning.match(/^Snapshot [\s\S]+?: ([\s\S]+)$/);
-    if (!match) return { title: warning };
-    if (match.length === 3) return { title: match[2] ?? warning, viewport: match[1] };
-    return { title: match[1] ?? warning };
-}
-
 // Caps-based sessions report against their own build, matching the queue's useCapsBuildId rule.
 function resolveTarget(ctx: Context, sessionId?: string): { buildId: string; projectToken: string } {
     const caps: any = sessionId ? ctx.sessionCapabilitiesMap?.get(sessionId) : undefined;
@@ -180,7 +156,7 @@ function buildReport(failure: SnapshotFailure, target: { buildId: string; projec
         buildId: target.buildId,
         snapshotError: sanitizeErrorText(failure.title || firstLine(message), secrets),
         trace: buildTrace(failure, message, secrets),
-        type: isWarning(failure.reason) ? WARNING_TYPE : ERROR_TYPE,
+        type: ERROR_TYPE,
         reason: failure.reason,
         statusCode: FAILURE_STATUS_CODE[failure.reason],
     };
@@ -235,36 +211,13 @@ export function failureLogLine(failure: SnapshotFailure, secrets: string[] = [])
 
 export function reportSnapshotFailure(ctx: Context, failure: SnapshotFailure): void {
     try {
-        if (!isWarning(failure.reason)) {
-            ctx?.log?.error(failureLogLine(failure, knownSecrets(ctx, failure.sessionId)));
-        }
+        // Warnings are printed by their callers and are not stored on SmartUI.
+        if (isWarning(failure.reason)) return;
+        ctx?.log?.error(failureLogLine(failure, knownSecrets(ctx, failure.sessionId)));
         if (!ctx?.client) return;
         enqueue(ctx, failure, true);
     } catch (error: any) {
         ctx?.log?.debug(`Unable to report snapshot failure: ${error?.message}`);
-    }
-}
-
-// Reports each warning attached to a processed snapshot as a cli-warning row.
-export function reportSnapshotWarnings(ctx: Context, warnings: unknown, snapshotName?: string, sessionId?: string): void {
-    if (!Array.isArray(warnings)) return;
-    for (const warning of warnings) {
-        if (typeof warning !== 'string' || warning.trim() === '') continue;
-        const { title, viewport } = warningTitle(warning.trim());
-        const reason = classifySnapshotWarning(title);
-        const sentence = capitalize(title);
-        // "<what> : <what happened and why>" - the title keeps the selector or values so each one is its own issue,
-        // and the rest becomes the description instead of repeating the title.
-        const split = SPLIT_REASONS.has(reason) ? sentence.lastIndexOf(': ') : -1;
-        reportSnapshotFailure(ctx, {
-            reason,
-            error: warning.trim(),
-            title: split > 0 ? sentence.slice(0, split) : sentence,
-            detail: split > 0 ? capitalize(sentence.slice(split + 2)) : undefined,
-            snapshotName,
-            sessionId,
-            viewport,
-        });
     }
 }
 
@@ -317,13 +270,4 @@ export function reportDuplicateName(ctx: Context, name: string, sessionId?: stri
         snapshotName: name,
         sessionId,
     });
-}
-
-// Warnings with "<title>: <description>" text; the split happens at the last ": " so selectors keep any colons they contain.
-const SPLIT_REASONS: ReadonlySet<FailureReason> = new Set<FailureReason>(['INVALID_COORDINATES', 'SELECTOR_NOT_FOUND', 'DUPLICATE_SELECTOR']);
-
-// Option names such as scrollableElement or customCSS keep their spelling.
-function capitalize(text: string): string {
-    if (/^[a-z]+[A-Z]/.test(text)) return text;
-    return text.charAt(0).toUpperCase() + text.slice(1);
 }

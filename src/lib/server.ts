@@ -7,7 +7,7 @@ import { Logger } from 'winston'
 import { validateSnapshot, snapshotValidationError } from './schemaValidation.js'
 import { pingIntervalId, startPollingForTunnel, stopTunnelHelper, isTunnelPolling, warnUnsentSnapshots, dedupeSnapshotSelectors } from './utils.js';
 import constants from './constants.js';
-import { reportSnapshotFailure, reportSnapshotWarnings, flushSnapshotFailures, FAILURE_REASON, FailureReason, sanitizeErrorText, knownSecrets } from './snapshotFailures.js';
+import { reportSnapshotFailure, flushSnapshotFailures, FAILURE_REASON, FailureReason, sanitizeErrorText, knownSecrets } from './snapshotFailures.js';
 var fp = require("find-free-port")
 
 const uploadDomToS3ViaEnv = process.env.USE_LAMBDA_INTERNAL || false;
@@ -167,9 +167,6 @@ export default async (ctx: Context): Promise<FastifyInstance<Server, IncomingMes
 					process.env.SMARTUI_BUILD_ID = capsBuildId;
 				}
 			}
-			// After the caps lookup, so a session's first snapshot reports against its caps build like the screenshot does.
-			reportSnapshotWarnings(ctx, selectorWarnings, snapshot.name, sessionId);
-
 			ctx.testType = testType;
 
 			if (contextId && !ctx.contextToSnapshotMap) {
