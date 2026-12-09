@@ -4,7 +4,7 @@ import constants from "./constants.js";
 import processSnapshot, {prepareSnapshot} from "./processSnapshot.js"
 import { v4 as uuidv4 } from 'uuid';
 import { startPolling, stopTunnelHelper, calculateVariantCountFromSnapshot } from "./utils.js";
-import { reportSnapshotFailure, reportSnapshotWarnings, reportDuplicateName, FAILURE_REASON, FailureReason } from "./snapshotFailures.js";
+import { reportSnapshotFailure, reportDuplicateName, FAILURE_REASON, FailureReason } from "./snapshotFailures.js";
 
 const uploadDomToS3ViaEnv = process.env.USE_LAMBDA_INTERNAL || false;
 export default class Queue {
@@ -625,7 +625,6 @@ export default class Queue {
                         this.ctx.totalSnapshots++;
                     }
                     this.processedSnapshots.push({ name: snapshot?.name, warnings });
-                    reportSnapshotWarnings(this.ctx, warnings, snapshot?.name, snapshot?.options?.sessionId);
                 }
 
             } catch (error: any) {
