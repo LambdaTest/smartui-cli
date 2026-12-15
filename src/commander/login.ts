@@ -2,25 +2,46 @@ import { Command } from 'commander';
 import axios from 'axios';
 import chalk from 'chalk';
 import readline from 'readline';
-import { readStoredCredentials, removeStoredCredentials, storedCredentialsPath, writeStoredCredentials } from '../lib/storedCredentials.js';
+import { removeStoredCredentials, resolveCredentials, storedCredentialsPath, writeStoredCredentials } from '../lib/storedCredentials.js';
 
 const PROD_API_HOST = 'https://api.lambdatest.com';
 
-// Asks for the username and access key on one readline, so a pasted answer is not lost; the key is never echoed.
-function askCredentials(username?: string): Promise<{ username: string; accessKey: string }> {
+const KEY_PROMPT = 'Access key: ';
+
+// Asks for the username and access key; resolves undefined on Ctrl+C or end of input. The key is never echoed.
+function askCredentials(username?: string): Promise<{ username: string; accessKey: string } | undefined> {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    let hide = false;
+    const answers: string[] = username ? [username] : [];
+    let hide = answers.length > 0;
     const write = (rl as any)._writeToOutput.bind(rl);
-    (rl as any)._writeToOutput = (text: string) => { if (!hide || text.includes('Access key: ')) write(text); };
-    const ask = (question: string) => new Promise<string>((resolve) => rl.question(question, (answer) => resolve(answer.trim())));
-    return (async () => {
-        const name = username || await ask('Username: ');
-        hide = true;
-        const accessKey = await ask('Access key: ');
-        rl.close();
-        process.stdout.write('\n');
-        return { username: name, accessKey };
-    })();
+    // While the key is typed only the bare prompt is shown: a redraw writes the prompt together with the whole key.
+    (rl as any)._writeToOutput = (text: string) => { if (!hide || text === KEY_PROMPT) write(text); };
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (result?: { username: string; accessKey: string }) => {
+            if (settled) return;
+            settled = true;
+            rl.close();
+            process.stdout.write('\n');
+            resolve(result);
+        };
+        // One handler for both answers runs synchronously per line, so a pasted "username, newline, key" hides the key in time.
+        rl.on('line', (line) => {
+            if (settled) return;
+            answers.push(line.trim());
+            if (answers.length < 2) {
+                hide = true;
+                rl.setPrompt(KEY_PROMPT);
+                rl.prompt();
+                return;
+            }
+            finish({ username: answers[0], accessKey: answers[1] });
+        });
+        rl.on('SIGINT', () => finish());
+        rl.on('close', () => finish());
+        rl.setPrompt(hide ? KEY_PROMPT : 'Username: ');
+        rl.prompt();
+    });
 }
 
 // The same read-only call the SmartUI MCP server uses to check credentials: 401 means SmartUI refused them.
@@ -47,7 +68,13 @@ login
             return;
         }
         console.log(chalk.yellow('Find your access key in TestMu AI under Profile > Access key.'));
-        const { username, accessKey } = await askCredentials(this.opts().username?.trim());
+        const answers = await askCredentials(this.opts().username?.trim());
+        if (!answers) {
+            console.error(chalk.yellow('Login cancelled. Nothing was stored.'));
+            process.exitCode = 1;
+            return;
+        }
+        const { username, accessKey } = answers;
         if (!username || !accessKey) {
             console.error(chalk.red('Username and access key are both needed.'));
             process.exitCode = 1;
@@ -64,9 +91,16 @@ login
             process.exitCode = 1;
             return;
         }
-        const file = writeStoredCredentials({ username, accessKey });
+        let file: string;
+        try {
+            file = writeStoredCredentials({ username, accessKey });
+        } catch (error: any) {
+            console.error(chalk.red(`Could not store the login in ${storedCredentialsPath()}: ${error?.message ?? error}. Nothing was stored.`));
+            process.exitCode = 1;
+            return;
+        }
         console.log(chalk.green(`Logged in as ${username}. Stored in ${file}, readable by you only.`));
-        console.log(chalk.green('LT_USERNAME and LT_ACCESS_KEY still take priority when set. Restart your agent so its SmartUI MCP server picks this up.'));
+        console.log(chalk.green('LT_USERNAME and LT_ACCESS_KEY still take priority when both are set. Restart your agent so its SmartUI MCP server picks this up.'));
     });
 
 export const logout = new Command();
@@ -75,7 +109,12 @@ logout
     .name('logout')
     .description('Remove the login stored by smartui login')
     .action(() => {
-        console.log(removeStoredCredentials() ? chalk.green(`Removed ${storedCredentialsPath()}.`) : chalk.yellow('No stored login to remove.'));
+        try {
+            console.log(removeStoredCredentials() ? chalk.green(`Removed ${storedCredentialsPath()}.`) : chalk.yellow('No stored login to remove.'));
+        } catch (error: any) {
+            console.error(chalk.red(`Could not remove ${storedCredentialsPath()}: ${error?.message ?? error}. The stored login is still there.`));
+            process.exitCode = 1;
+        }
     });
 
 export const whoami = new Command();
@@ -84,15 +123,15 @@ whoami
     .name('whoami')
     .description('Show which TestMu AI username the SmartUI CLI will use, and where it comes from')
     .action(() => {
-        if (process.env.LT_USERNAME && process.env.LT_ACCESS_KEY) {
-            console.log(`${process.env.LT_USERNAME} (from LT_USERNAME and LT_ACCESS_KEY)`);
-            return;
+        const credentials = resolveCredentials(process.env);
+        if (credentials.source === 'environment') {
+            console.log(`${credentials.username} (from LT_USERNAME and LT_ACCESS_KEY)`);
+        } else if (credentials.source === 'stored_login') {
+            console.log(`${credentials.username} (from ${storedCredentialsPath()})`);
+        } else if (process.env.PROJECT_TOKEN) {
+            console.log('PROJECT_TOKEN is set, so runs use the project token; the stored login is not used.');
+        } else {
+            console.log(chalk.yellow('No credentials for this run. Run smartui login (production only), or set LT_USERNAME and LT_ACCESS_KEY.'));
+            process.exitCode = 1;
         }
-        const stored = readStoredCredentials();
-        if (stored) {
-            console.log(`${stored.username} (from ${storedCredentialsPath()})`);
-            return;
-        }
-        console.log(chalk.yellow('Not logged in. Run smartui login, or set LT_USERNAME and LT_ACCESS_KEY.'));
-        process.exitCode = 1;
     });

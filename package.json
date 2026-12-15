@@ -7,7 +7,7 @@
   ],
   "scripts": {
     "build": "tsup",
-    "test": "node --experimental-strip-types --no-warnings --test src/lib/*.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test \"src/lib/*.test.ts\"",
     "release": "pnpm run build && pnpm publish --access public --no-git-checks",
     "release:beta": "pnpm run build && pnpm publish --tag beta --access public --no-git-checks",
     "local-build": "pnpm run build && pnpm pack"

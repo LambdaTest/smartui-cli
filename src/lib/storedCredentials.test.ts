@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { readStoredCredentials, removeStoredCredentials, storedCredentialsPath, writeStoredCredentials } from './storedCredentials.ts';
+import { readStoredCredentials, removeStoredCredentials, resolveCredentials, storedCredentialsPath, writeStoredCredentials } from './storedCredentials.ts';
 
 // A fresh home folder per test, so the real ~/.testmuai is never touched.
 function tempHome(): string {
@@ -52,4 +52,13 @@ test('remove says whether there was a login to remove', () => {
     assert.equal(removeStoredCredentials(home), true);
     assert.equal(readStoredCredentials(home), undefined);
     assert.equal(removeStoredCredentials(home), false);
+});
+
+test('uses both LT_* when set, otherwise the stored login, and never for a project token or another API', () => {
+    const home = tempHome();
+    writeStoredCredentials({ username: 'stored', accessKey: 'stored-key' }, home);
+    assert.deepEqual(resolveCredentials({ LT_USERNAME: 'env', LT_ACCESS_KEY: 'env-key' }, home), { username: 'env', accessKey: 'env-key', source: 'environment' });
+    assert.deepEqual(resolveCredentials({ LT_USERNAME: 'env' }, home), { username: 'stored', accessKey: 'stored-key', source: 'stored_login' });
+    assert.equal(resolveCredentials({ PROJECT_TOKEN: 'token' }, home).source, 'none');
+    assert.equal(resolveCredentials({ SMARTUI_CLIENT_API_URL: 'https://stage-api.lambdatestinternal.com/visualui/1.0' }, home).source, 'none');
 });
