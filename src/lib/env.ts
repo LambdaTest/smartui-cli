@@ -1,9 +1,12 @@
 import { Env } from '../types.js';
+import { readStoredCredentials } from './storedCredentials.js';
+
+const PROD_API_URL = 'https://api.lambdatest.com/visualui/1.0';
 
 export default (): Env => {
     const {
         PROJECT_TOKEN = '',
-        SMARTUI_CLIENT_API_URL = 'https://api.lambdatest.com/visualui/1.0',
+        SMARTUI_CLIENT_API_URL = PROD_API_URL,
         SMARTUI_UPLOAD_URL = 'https://api.lambdatest.com',
         SMARTUI_GIT_INFO_FILEPATH,
         SMARTUI_DO_NOT_USE_CAPTURED_COOKIES,
@@ -33,7 +36,10 @@ export default (): Env => {
         MAX_CONCURRENT_PROCESSING,
         DO_NOT_USE_USER_AGENT,
     } = process.env
-        
+
+    // Without LT_USERNAME and LT_ACCESS_KEY, production falls back to the login `smartui login` stored.
+    const stored = !LT_USERNAME && !LT_ACCESS_KEY && SMARTUI_CLIENT_API_URL === PROD_API_URL ? readStoredCredentials() : undefined;
+
     return {
         PROJECT_TOKEN,
         SMARTUI_CLIENT_API_URL,
@@ -47,8 +53,8 @@ export default (): Env => {
         BASIC_AUTH_USERNAME,
         BASIC_AUTH_PASSWORD,
         FIGMA_TOKEN,
-        LT_USERNAME,
-        LT_ACCESS_KEY,
+        LT_USERNAME: LT_USERNAME || stored?.username,
+        LT_ACCESS_KEY: LT_ACCESS_KEY || stored?.accessKey,
         BASELINE_BRANCH,
         CURRENT_BRANCH,
         LT_SDK_DEBUG: LT_SDK_DEBUG === 'true',

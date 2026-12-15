@@ -1,12 +1,13 @@
 {
   "name": "@lambdatest/smartui-cli",
-  "version": "4.1.93",
+  "version": "4.1.94",
   "description": "A command line interface (CLI) to run SmartUI tests on LambdaTest",
   "files": [
     "dist/**/*"
   ],
   "scripts": {
     "build": "tsup",
+    "test": "node --experimental-strip-types --no-warnings --test src/lib/*.test.ts",
     "release": "pnpm run build && pnpm publish --access public --no-git-checks",
     "release:beta": "pnpm run build && pnpm publish --tag beta --access public --no-git-checks",
     "local-build": "pnpm run build && pnpm pack"

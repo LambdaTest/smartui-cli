@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { readStoredCredentials, removeStoredCredentials, storedCredentialsPath, writeStoredCredentials } from './storedCredentials.ts';
+
+// A fresh home folder per test, so the real ~/.testmuai is never touched.
+function tempHome(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'smartui-login-'));
+}
+
+test('reads back what it writes, in the format the MCP server reads', () => {
+    const home = tempHome();
+    const file = writeStoredCredentials({ username: 'me', accessKey: 'key' }, home);
+    assert.equal(file, path.join(home, '.testmuai', 'smartui', 'credentials.json'));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { username: 'me', access_key: 'key' });
+    assert.deepEqual(readStoredCredentials(home), { username: 'me', accessKey: 'key' });
+});
+
+test('makes the folder and file readable by the owner only, even when the folder existed', { skip: process.platform === 'win32' }, () => {
+    const home = tempHome();
+    fs.mkdirSync(path.join(home, '.testmuai', 'smartui'), { recursive: true, mode: 0o755 });
+    const file = writeStoredCredentials({ username: 'me', accessKey: 'key' }, home);
+    assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+});
+
+test('treats a missing, broken or incomplete file as no login', () => {
+    const home = tempHome();
+    assert.equal(readStoredCredentials(home), undefined);
+    fs.mkdirSync(path.dirname(storedCredentialsPath(home)), { recursive: true });
+    for (const content of ['not json', '{"username":"me"}', '{"username":" ","access_key":"key"}', '{"username":1,"access_key":"key"}']) {
+        fs.writeFileSync(storedCredentialsPath(home), content);
+        assert.equal(readStoredCredentials(home), undefined, content);
+    }
+});
+
+test('trims stored values', () => {
+    const home = tempHome();
+    fs.mkdirSync(path.dirname(storedCredentialsPath(home)), { recursive: true });
+    fs.writeFileSync(storedCredentialsPath(home), '{"username":" me ","access_key":" key\\n"}');
+    assert.deepEqual(readStoredCredentials(home), { username: 'me', accessKey: 'key' });
+});
+
+test('remove says whether there was a login to remove', () => {
+    const home = tempHome();
+    writeStoredCredentials({ username: 'me', accessKey: 'key' }, home);
+    assert.equal(removeStoredCredentials(home), true);
+    assert.equal(readStoredCredentials(home), undefined);
+    assert.equal(removeStoredCredentials(home), false);
+});
