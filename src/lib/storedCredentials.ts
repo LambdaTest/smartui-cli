@@ -29,8 +29,10 @@ export function writeStoredCredentials(credentials: StoredCredentials, userHome?
     const file = storedCredentialsPath(userHome);
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.chmodSync(path.dirname(file), 0o700);
-    fs.writeFileSync(file, JSON.stringify({ username: credentials.username, access_key: credentials.accessKey }, null, 2) + '\n', { mode: 0o600 });
-    fs.chmodSync(file, 0o600);
+    // Written to a new owner-only file and renamed over the old one, so the key is never in a file others can read.
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, JSON.stringify({ username: credentials.username, access_key: credentials.accessKey }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
     return file;
 }
 

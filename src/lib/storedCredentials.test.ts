@@ -18,12 +18,15 @@ test('reads back what it writes, in the format the MCP server reads', () => {
     assert.deepEqual(readStoredCredentials(home), { username: 'me', accessKey: 'key' });
 });
 
-test('makes the folder and file readable by the owner only, even when the folder existed', { skip: process.platform === 'win32' }, () => {
+test('makes the folder and file readable by the owner only, even when both existed', { skip: process.platform === 'win32' }, () => {
     const home = tempHome();
     fs.mkdirSync(path.join(home, '.testmuai', 'smartui'), { recursive: true, mode: 0o755 });
+    fs.writeFileSync(storedCredentialsPath(home), '{}', { mode: 0o644 });
     const file = writeStoredCredentials({ username: 'me', accessKey: 'key' }, home);
     assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(readStoredCredentials(home), { username: 'me', accessKey: 'key' });
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['credentials.json']);
 });
 
 test('treats a missing, broken or incomplete file as no login', () => {

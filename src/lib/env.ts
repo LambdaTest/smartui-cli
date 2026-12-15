@@ -37,8 +37,8 @@ export default (): Env => {
         DO_NOT_USE_USER_AGENT,
     } = process.env
 
-    // Without LT_USERNAME and LT_ACCESS_KEY, production falls back to the login `smartui login` stored.
-    const stored = !LT_USERNAME && !LT_ACCESS_KEY && SMARTUI_CLIENT_API_URL === PROD_API_URL ? readStoredCredentials() : undefined;
+    // Unless both LT_USERNAME and LT_ACCESS_KEY are set, production uses the login `smartui login` stored.
+    const stored = !(LT_USERNAME && LT_ACCESS_KEY) && SMARTUI_CLIENT_API_URL === PROD_API_URL ? readStoredCredentials() : undefined;
 
     return {
         PROJECT_TOKEN,
@@ -53,8 +53,8 @@ export default (): Env => {
         BASIC_AUTH_USERNAME,
         BASIC_AUTH_PASSWORD,
         FIGMA_TOKEN,
-        LT_USERNAME: LT_USERNAME || stored?.username,
-        LT_ACCESS_KEY: LT_ACCESS_KEY || stored?.accessKey,
+        LT_USERNAME: stored ? stored.username : LT_USERNAME,
+        LT_ACCESS_KEY: stored ? stored.accessKey : LT_ACCESS_KEY,
         BASELINE_BRANCH,
         CURRENT_BRANCH,
         LT_SDK_DEBUG: LT_SDK_DEBUG === 'true',
