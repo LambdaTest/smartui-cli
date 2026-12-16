@@ -1,9 +1,12 @@
 import { Env } from '../types.js';
+import { PROD_API_URL, resolveCredentials } from './storedCredentials.js';
+
+let warnedIgnoredEnv = false;
 
 export default (): Env => {
     const {
         PROJECT_TOKEN = '',
-        SMARTUI_CLIENT_API_URL = 'https://api.lambdatest.com/visualui/1.0',
+        SMARTUI_CLIENT_API_URL = PROD_API_URL,
         SMARTUI_UPLOAD_URL = 'https://api.lambdatest.com',
         SMARTUI_GIT_INFO_FILEPATH,
         SMARTUI_DO_NOT_USE_CAPTURED_COOKIES,
@@ -33,7 +36,13 @@ export default (): Env => {
         MAX_CONCURRENT_PROCESSING,
         DO_NOT_USE_USER_AGENT,
     } = process.env
-        
+
+    const credentials = resolveCredentials(process.env);
+    if (credentials.source === 'stored_login' && (LT_USERNAME || LT_ACCESS_KEY) && !warnedIgnoredEnv) {
+        warnedIgnoredEnv = true;
+        console.error(`Only one of LT_USERNAME and LT_ACCESS_KEY is set, so it is ignored and the login stored by smartui login (${credentials.username}) is used.`);
+    }
+
     return {
         PROJECT_TOKEN,
         SMARTUI_CLIENT_API_URL,
@@ -47,8 +56,8 @@ export default (): Env => {
         BASIC_AUTH_USERNAME,
         BASIC_AUTH_PASSWORD,
         FIGMA_TOKEN,
-        LT_USERNAME,
-        LT_ACCESS_KEY,
+        LT_USERNAME: credentials.username,
+        LT_ACCESS_KEY: credentials.accessKey,
         BASELINE_BRANCH,
         CURRENT_BRANCH,
         LT_SDK_DEBUG: LT_SDK_DEBUG === 'true',
