@@ -1,6 +1,7 @@
 import { execSync } from 'child_process'
 import { Git, Context } from '../types.js'
 import constants from './constants.js'
+import { resolveStatusURL } from './gitStatusURL.js'
 import fs from 'fs'
 
 function executeCommand(command: string): string {
@@ -15,6 +16,30 @@ function executeCommand(command: string): string {
 	} catch (error: any) {
 		throw new Error(error.message)
 	}
+}
+
+function originURL(): string {
+	try {
+		return executeCommand('git remote get-url origin')
+	} catch (error) {
+		return ''
+	}
+}
+
+function statusURL(ctx: Context, flagURL: string | undefined, sha: string, origin: () => string): string {
+	return resolveStatusURL({
+		apiHost: constants.GITHUB_API_HOST,
+		gitlabApiHost: constants.GITLAB_API_HOST,
+		sha,
+		flagURL,
+		gitURL: ctx.env.GIT_URL,
+		githubRepository: process.env.GITHUB_REPOSITORY,
+		gitlabCI: process.env.GITLAB_CI,
+		gitlabApiURL: process.env.CI_API_V4_URL,
+		gitlabProjectId: process.env.CI_PROJECT_ID,
+		ci: process.env.CI,
+		originURL: origin,
+	})
 }
 
 export function isGitRepo(ctx: Context): boolean {
@@ -54,7 +79,7 @@ export default (ctx: Context): Git => {
 			commitId: (gitInfo.commit_id || '').slice(0, 6),
 			commitMessage: gitInfo.commit_body || '',
 			commitAuthor: gitInfo.commit_author || '',
-			githubURL: githubURL ? githubURL : (ctx.env.GIT_URL) ? ctx.env.GIT_URL : process.env.GITHUB_REPOSITORY ? `${constants.GITHUB_API_HOST}/repos/${process.env.GITHUB_REPOSITORY}/statuses/${gitInfo.commit_id}` : '',
+			githubURL: statusURL(ctx, githubURL, gitInfo.commit_id, () => ''),
 			baselineBranch: ctx.options.baselineBranch || ctx.env.BASELINE_BRANCH || ''
 		}
 	} else {
@@ -81,7 +106,7 @@ export default (ctx: Context): Git => {
 			commitId: res[0] || '',
 			commitMessage: res[2] || '',
 			commitAuthor: res[7] || '',
-			githubURL: githubURL ? githubURL : (ctx.env.GIT_URL) ? ctx.env.GIT_URL : process.env.GITHUB_REPOSITORY ? `${constants.GITHUB_API_HOST}/repos/${process.env.GITHUB_REPOSITORY}/statuses/${res[1]}` : '',
+			githubURL: statusURL(ctx, githubURL, res[1], originURL),
 			baselineBranch: ctx.options.baselineBranch || ctx.env.BASELINE_BRANCH || ''
 		};
 	}
