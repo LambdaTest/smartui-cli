@@ -29,10 +29,14 @@ function originURL(): string {
 function statusURL(ctx: Context, flagURL: string | undefined, sha: string, origin: () => string): string {
 	return resolveStatusURL({
 		apiHost: constants.GITHUB_API_HOST,
+		gitlabApiHost: constants.GITLAB_API_HOST,
 		sha,
 		flagURL,
 		gitURL: ctx.env.GIT_URL,
 		githubRepository: process.env.GITHUB_REPOSITORY,
+		gitlabCI: process.env.GITLAB_CI,
+		gitlabApiURL: process.env.CI_API_V4_URL,
+		gitlabProjectId: process.env.CI_PROJECT_ID,
 		ci: process.env.CI,
 		originURL: origin,
 	})

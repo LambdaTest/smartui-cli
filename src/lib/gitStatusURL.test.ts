@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { githubStatusURL, resolveStatusURL, type StatusURLSources } from './gitStatusURL.ts';
+import { githubStatusURL, gitlabStatusURL, resolveStatusURL, type StatusURLSources } from './gitStatusURL.ts';
 
 const API = 'https://api.github.com';
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const STATUS = `${API}/repos/acme/shop/statuses/${SHA}`;
+const GL_API = 'https://gitlab.com/api/v4';
+const GL_STATUS = `${GL_API}/projects/acme%2Fshop/statuses/${SHA}`;
 
 function sources(over: Partial<StatusURLSources> = {}): StatusURLSources {
-    return { apiHost: API, sha: SHA, originURL: () => { throw new Error('origin must not be read'); }, ...over };
+    return { apiHost: API, gitlabApiHost: GL_API, sha: SHA, originURL: () => { throw new Error('origin must not be read'); }, ...over };
 }
 
 test('builds the status URL from every GitHub remote form', () => {
@@ -68,6 +70,7 @@ test('GitHub Actions keeps its URL', () => {
 test('other CI reads the origin remote', () => {
     assert.equal(resolveStatusURL(sources({ ci: 'true', originURL: () => 'git@github.com:acme/shop.git\n' })), STATUS);
     assert.equal(resolveStatusURL(sources({ ci: '1', originURL: () => 'https://github.com/acme/shop.git' })), STATUS);
+    assert.equal(resolveStatusURL(sources({ ci: 'true', originURL: () => 'git@gitlab.com:acme/shop.git\n' })), GL_STATUS);
     assert.equal(resolveStatusURL(sources({ ci: 'true', originURL: () => 'https://bitbucket.org/acme/shop.git' })), '');
     assert.equal(resolveStatusURL(sources({ ci: 'true', originURL: () => '' })), '');
 });
@@ -76,4 +79,49 @@ test('outside CI nothing is built and the remote is not read', () => {
     assert.equal(resolveStatusURL(sources()), '');
     assert.equal(resolveStatusURL(sources({ ci: '' })), '');
     assert.equal(resolveStatusURL(sources({ ci: 'false' })), '');
+});
+
+test('builds the GitLab status URL from every gitlab.com remote form', () => {
+    for (const remote of [
+        'https://gitlab.com/acme/shop.git',
+        'https://gitlab.com/acme/shop',
+        'https://gitlab.com/acme/shop/',
+        'https://gitlab-ci-token:secret@gitlab.com/acme/shop.git',
+        'git@gitlab.com:acme/shop.git',
+        'ssh://git@gitlab.com/acme/shop.git',
+        '  https://GitLab.com/acme/shop.git\n',
+    ]) {
+        assert.equal(gitlabStatusURL(GL_API, remote, SHA), GL_STATUS, remote);
+    }
+});
+
+test('encodes subgroups and keeps dots and dashes', () => {
+    assert.equal(gitlabStatusURL(GL_API, 'git@gitlab.com:acme-inc/web/shop.app.git', SHA), `${GL_API}/projects/acme-inc%2Fweb%2Fshop.app/statuses/${SHA}`);
+});
+
+test('gives nothing for anything that is not a gitlab.com repository URL', () => {
+    for (const remote of [
+        '',
+        'https://github.com/acme/shop.git',
+        'https://gitlab.mycorp.com/acme/shop.git',
+        'https://notgitlab.com/acme/shop.git',
+        'https://gitlab.com/acme',
+        'https://gitlab.com/acme/shop/-/tree/main',
+        `${GL_API}/projects/1/statuses/${SHA}`,
+        `${GL_API}/projects/acme%2Fshop/statuses/${SHA}`,
+    ]) {
+        assert.equal(gitlabStatusURL(GL_API, remote, SHA), '', remote);
+    }
+    assert.equal(gitlabStatusURL(GL_API, 'https://gitlab.com/acme/shop.git', ''), '');
+});
+
+test('GIT_URL that is a GitLab repository URL becomes the GitLab status URL', () => {
+    assert.equal(resolveStatusURL(sources({ gitURL: 'https://gitlab.com/acme/shop.git' })), GL_STATUS);
+});
+
+test('GitLab CI uses its own API URL and project id', () => {
+    const env = { gitlabCI: 'true', gitlabApiURL: 'https://gitlab.mycorp.com/api/v4', gitlabProjectId: '42', ci: 'true' };
+    assert.equal(resolveStatusURL(sources(env)), `https://gitlab.mycorp.com/api/v4/projects/42/statuses/${SHA}`);
+    assert.equal(resolveStatusURL(sources({ ...env, gitURL: 'https://github.com/acme/shop.git' })), STATUS);
+    assert.equal(resolveStatusURL(sources({ ...env, gitlabProjectId: '', originURL: () => 'git@gitlab.com:acme/shop.git' })), GL_STATUS);
 });
