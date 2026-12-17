@@ -11,6 +11,7 @@ import ping from './ping.js'
 import merge from './merge.js'
 import pingTest from './pingTest.js'
 import uploadPdf from "./uploadPdf.js";
+import { login, logout, whoami } from "./login.js";
 
 const program = new Command();
 
@@ -45,6 +46,9 @@ program
     .addCommand(uploadAppFigmaCommand)
     .addCommand(pingTest)
     .addCommand(uploadPdf)
+    .addCommand(login)
+    .addCommand(logout)
+    .addCommand(whoami)
 
 
 
