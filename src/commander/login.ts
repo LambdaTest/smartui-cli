@@ -1,6 +1,7 @@
 import { Command } from 'commander';
-import axios from 'axios';
+import axios, { AxiosProxyConfig } from 'axios';
 import chalk from 'chalk';
+import https from 'https';
 import readline from 'readline';
 import { removeStoredCredentials, resolveCredentials, storedCredentialsPath, writeStoredCredentials } from '../lib/storedCredentials.js';
 
@@ -47,7 +48,7 @@ function askCredentials(username?: string): Promise<{ username: string; accessKe
 // The same read-only call the SmartUI MCP server uses to check credentials: 401 means SmartUI refused them.
 async function verify(username: string, accessKey: string): Promise<'accepted' | 'rejected'> {
     try {
-        await axios.post(`${PROD_API_HOST}/des-smartui/3.0/project`, { Keyword: 'smartui-cli-login-check' }, { auth: { username, password: accessKey }, timeout: 15000 });
+        await axios.post(`${PROD_API_HOST}/des-smartui/3.0/project`, { Keyword: 'smartui-cli-login-check' }, { auth: { username, password: accessKey }, timeout: 15000, ...apiNetworkConfig() });
         return 'accepted';
     } catch (error: any) {
         if (error?.response?.status === 401) return 'rejected';
@@ -135,3 +136,22 @@ whoami
             process.exitCode = 1;
         }
     });
+
+// Proxy and certificate settings the same way httpClient applies them to every other SmartUI API call.
+function apiNetworkConfig(): { proxy: AxiosProxyConfig | false; httpsAgent?: https.Agent } {
+    const { SMARTUI_API_PROXY, SMARTUI_API_SKIP_CERTIFICATES } = process.env;
+    let proxyUrl: URL | null = null;
+    try {
+        proxyUrl = SMARTUI_API_PROXY ? new URL(SMARTUI_API_PROXY.startsWith('http') ? SMARTUI_API_PROXY : `http://${SMARTUI_API_PROXY}`) : null;
+    } catch (error) {
+        console.error('Invalid proxy URL:', error);
+    }
+    return {
+        proxy: proxyUrl ? {
+            host: proxyUrl.hostname,
+            port: proxyUrl.port ? Number(proxyUrl.port) : 80,
+            ...(proxyUrl.username && proxyUrl.password ? { auth: { username: proxyUrl.username, password: proxyUrl.password } } : {})
+        } : false,
+        ...(SMARTUI_API_SKIP_CERTIFICATES ? { httpsAgent: new https.Agent({ rejectUnauthorized: false }) } : {})
+    };
+}
