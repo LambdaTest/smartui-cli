@@ -34,6 +34,7 @@ function statusURL(ctx: Context, flagURL: string | undefined, sha: string, origi
 		flagURL,
 		gitURL: ctx.env.GIT_URL,
 		githubRepository: process.env.GITHUB_REPOSITORY,
+		githubServerURL: process.env.GITHUB_SERVER_URL,
 		pullRequestHead: () => pullRequestHeadSHA(process.env.GITHUB_EVENT_NAME, process.env.GITHUB_EVENT_PATH, (p) => fs.readFileSync(p, 'utf-8')),
 		gitlabCI: process.env.GITLAB_CI,
 		gitlabApiURL: process.env.CI_API_V4_URL,

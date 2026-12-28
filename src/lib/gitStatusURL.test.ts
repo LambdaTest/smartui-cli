@@ -71,6 +71,13 @@ test('any other GIT_URL sends nothing, so a password in it is never sent or prin
 
 test('GitHub Actions keeps its URL', () => {
     assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', ci: 'true' })), STATUS);
+    assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.com', ci: 'true' })), STATUS);
+    assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.com/', ci: 'true' })), STATUS);
+});
+
+test('GitHub Enterprise Server sends nothing', () => {
+    assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.acme.com', ci: 'true' })), '');
+    assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.com.evil.io', ci: 'true' })), '');
 });
 
 test('GitHub Actions pull_request runs post on the pull request head commit', () => {

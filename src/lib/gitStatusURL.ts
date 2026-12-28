@@ -35,6 +35,7 @@ export interface StatusURLSources {
     gitURL?: string
     githubRepository?: string
     pullRequestHead?: () => string
+    githubServerURL?: string
     gitlabCI?: string
     gitlabApiURL?: string
     gitlabProjectId?: string
@@ -50,7 +51,11 @@ export function resolveStatusURL(s: StatusURLSources): string {
     if (s.flagURL) return s.flagURL
     // Jenkins sets GIT_URL to the repository URL, not a status URL
     if (s.gitURL) return repoStatusURL(s, s.gitURL) || (STATUS_URL.test(s.gitURL.trim()) ? s.gitURL.trim() : '')
-    if (s.githubRepository) return `${s.apiHost}/repos/${s.githubRepository}/statuses/${s.pullRequestHead?.() || s.sha}`
+    if (s.githubRepository) {
+        // GitHub Enterprise Server also sets GITHUB_REPOSITORY, and its repositories are not on github.com
+        if ((s.githubServerURL || 'https://github.com').replace(/\/+$/, '') !== 'https://github.com') return ''
+        return `${s.apiHost}/repos/${s.githubRepository}/statuses/${s.pullRequestHead?.() || s.sha}`
+    }
     // DES routes a URL to GitLab only when it contains "gitlab", so self-hosted GitLab is left out
     if (s.gitlabCI === 'true' && s.gitlabApiURL?.replace(/\/+$/, '') === s.gitlabApiHost && s.gitlabProjectId && s.sha) return `${s.gitlabApiHost}/projects/${s.gitlabProjectId}/statuses/${s.sha}`
     // Only in CI, so a local run never posts a status on an unpushed commit
