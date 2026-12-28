@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { githubStatusURL, gitlabStatusURL, resolveStatusURL, type StatusURLSources } from './gitStatusURL.ts';
+import { githubStatusURL, gitlabStatusURL, pullRequestHeadSHA, resolveStatusURL, type StatusURLSources } from './gitStatusURL.ts';
 
 const API = 'https://api.github.com';
 const SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -71,6 +71,26 @@ test('any other GIT_URL sends nothing, so a password in it is never sent or prin
 
 test('GitHub Actions keeps its URL', () => {
     assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', ci: 'true' })), STATUS);
+});
+
+test('GitHub Actions pull_request runs post on the pull request head commit', () => {
+    const HEAD = 'fedcba9876543210fedcba9876543210fedcba98';
+    const event = JSON.stringify({ pull_request: { head: { sha: HEAD } } });
+    for (const name of ['pull_request', 'pull_request_target']) {
+        assert.equal(pullRequestHeadSHA(name, '/e.json', () => event), HEAD);
+    }
+    assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', pullRequestHead: () => HEAD })), `${API}/repos/acme/shop/statuses/${HEAD}`);
+    assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', pullRequestHead: () => '' })), STATUS);
+});
+
+test('push runs and unreadable or odd event files give no pull request head', () => {
+    const event = JSON.stringify({ pull_request: { head: { sha: 'fedcba9876543210fedcba9876543210fedcba98' } } });
+    assert.equal(pullRequestHeadSHA('push', '/e.json', () => event), '');
+    assert.equal(pullRequestHeadSHA('pull_request', undefined, () => event), '');
+    assert.equal(pullRequestHeadSHA('pull_request', '/e.json', () => { throw new Error('ENOENT'); }), '');
+    assert.equal(pullRequestHeadSHA('pull_request', '/e.json', () => 'not json'), '');
+    assert.equal(pullRequestHeadSHA('pull_request', '/e.json', () => JSON.stringify({ pull_request: { head: { sha: '../x' } } })), '');
+    assert.equal(pullRequestHeadSHA('pull_request', '/e.json', () => '{}'), '');
 });
 
 test('other CI reads the origin remote', () => {

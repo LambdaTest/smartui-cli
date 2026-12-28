@@ -1,7 +1,7 @@
 import { execSync } from 'child_process'
 import { Git, Context } from '../types.js'
 import constants from './constants.js'
-import { resolveStatusURL } from './gitStatusURL.js'
+import { pullRequestHeadSHA, resolveStatusURL } from './gitStatusURL.js'
 import fs from 'fs'
 
 function executeCommand(command: string): string {
@@ -34,6 +34,7 @@ function statusURL(ctx: Context, flagURL: string | undefined, sha: string, origi
 		flagURL,
 		gitURL: ctx.env.GIT_URL,
 		githubRepository: process.env.GITHUB_REPOSITORY,
+		pullRequestHead: () => pullRequestHeadSHA(process.env.GITHUB_EVENT_NAME, process.env.GITHUB_EVENT_PATH, (p) => fs.readFileSync(p, 'utf-8')),
 		gitlabCI: process.env.GITLAB_CI,
 		gitlabApiURL: process.env.CI_API_V4_URL,
 		gitlabProjectId: process.env.CI_PROJECT_ID,
