@@ -75,6 +75,16 @@ test('GitHub Actions keeps its URL', () => {
     assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.com/', ci: 'true' })), STATUS);
 });
 
+test('without a commit nothing is built, as when the git info file has no commit_id', () => {
+    for (const sha of ['', undefined as unknown as string]) {
+        assert.equal(resolveStatusURL(sources({ sha, githubRepository: 'acme/shop', ci: 'true' })), '');
+        assert.equal(resolveStatusURL(sources({ sha, gitlabCI: 'true', gitlabApiURL: GL_API, gitlabProjectId: '42', ci: 'true' })), '');
+        assert.equal(resolveStatusURL(sources({ sha, ci: 'true', originURL: () => 'git@github.com:acme/shop.git' })), '');
+        assert.equal(resolveStatusURL(sources({ sha, gitURL: 'https://github.com/acme/shop.git' })), '');
+    }
+    assert.equal(resolveStatusURL(sources({ sha: '', flagURL: 'https://example.com/s' })), 'https://example.com/s');
+});
+
 test('GitHub Enterprise Server sends nothing', () => {
     assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.acme.com', ci: 'true' })), '');
     assert.equal(resolveStatusURL(sources({ githubRepository: 'acme/shop', githubServerURL: 'https://github.com.evil.io', ci: 'true' })), '');

@@ -51,6 +51,7 @@ export function resolveStatusURL(s: StatusURLSources): string {
     if (s.flagURL) return s.flagURL
     // Jenkins sets GIT_URL to the repository URL, not a status URL
     if (s.gitURL) return repoStatusURL(s, s.gitURL) || (STATUS_URL.test(s.gitURL.trim()) ? s.gitURL.trim() : '')
+    if (!s.sha) return ''
     if (s.githubRepository) {
         // GitHub Enterprise Server also sets GITHUB_REPOSITORY, and its repositories are not on github.com
         if ((s.githubServerURL || 'https://github.com').replace(/\/+$/, '') !== 'https://github.com') return ''
