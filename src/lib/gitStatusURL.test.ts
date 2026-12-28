@@ -57,9 +57,15 @@ test('GIT_URL that is a repository URL becomes the status URL (Jenkins)', () => 
     assert.equal(resolveStatusURL(sources({ gitURL: 'git@github.com:acme/shop.git', githubRepository: 'other/repo' })), STATUS);
 });
 
-test('GIT_URL that is not a GitHub repository URL is passed through as before', () => {
-    for (const gitURL of [`${API}/repos/acme/shop/statuses/${SHA}`, 'https://gitlab.com/api/v4/projects/1/statuses/abc', 'https://bitbucket.org/acme/shop.git']) {
+test('GIT_URL that is already a status URL is passed through', () => {
+    for (const gitURL of [`${API}/repos/acme/shop/statuses/${SHA}`, 'https://gitlab.com/api/v4/projects/1/statuses/abc1234', 'https://github.acme.com/api/v3/repos/a/b/statuses/abc1234']) {
         assert.equal(resolveStatusURL(sources({ gitURL, ci: 'true' })), gitURL);
+    }
+});
+
+test('any other GIT_URL sends nothing, so a password in it is never sent or printed', () => {
+    for (const gitURL of ['https://bitbucket.org/acme/shop.git', 'https://user:secret@bitbucket.org/acme/shop.git', 'https://github.acme.com/acme/shop.git', 'https://user:secret@github.acme.com/api/v3/repos/a/b/statuses/abc1234', 'http://github.acme.com/api/v3/repos/a/b/statuses/abc1234', 'not a url']) {
+        assert.equal(resolveStatusURL(sources({ gitURL, ci: 'true', githubRepository: 'acme/shop' })), '');
     }
 });
 
@@ -119,9 +125,16 @@ test('GIT_URL that is a GitLab repository URL becomes the GitLab status URL', ()
     assert.equal(resolveStatusURL(sources({ gitURL: 'https://gitlab.com/acme/shop.git' })), GL_STATUS);
 });
 
-test('GitLab CI uses its own API URL and project id', () => {
-    const env = { gitlabCI: 'true', gitlabApiURL: 'https://gitlab.mycorp.com/api/v4', gitlabProjectId: '42', ci: 'true' };
-    assert.equal(resolveStatusURL(sources(env)), `https://gitlab.mycorp.com/api/v4/projects/42/statuses/${SHA}`);
+test('GitLab CI on gitlab.com uses its project id', () => {
+    const env = { gitlabCI: 'true', gitlabApiURL: GL_API, gitlabProjectId: '42', ci: 'true' };
+    assert.equal(resolveStatusURL(sources(env)), `${GL_API}/projects/42/statuses/${SHA}`);
+    assert.equal(resolveStatusURL(sources({ ...env, gitlabApiURL: `${GL_API}/` })), `${GL_API}/projects/42/statuses/${SHA}`);
     assert.equal(resolveStatusURL(sources({ ...env, gitURL: 'https://github.com/acme/shop.git' })), STATUS);
     assert.equal(resolveStatusURL(sources({ ...env, gitlabProjectId: '', originURL: () => 'git@gitlab.com:acme/shop.git' })), GL_STATUS);
+});
+
+test('self-hosted GitLab CI sends nothing', () => {
+    const env = { gitlabCI: 'true', gitlabApiURL: 'https://git.acme.com/api/v4', gitlabProjectId: '42', ci: 'true', originURL: () => 'git@git.acme.com:acme/shop.git' };
+    assert.equal(resolveStatusURL(sources(env)), '');
+    assert.equal(resolveStatusURL(sources({ ...env, gitlabApiURL: 'https://gitlab.acme.com/api/v4', originURL: () => 'https://gitlab.acme.com/acme/shop.git' })), '');
 });
