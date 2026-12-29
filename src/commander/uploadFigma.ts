@@ -111,6 +111,7 @@ uploadWebFigmaCommand
             process.exitCode = 1;
             return;
         }
+        console.log(chalk.yellow(constants.FIGMA_NAMING_NOTICE));
 
         let tasks = new Listr<Context>(
             [
@@ -180,6 +181,7 @@ uploadWebFigmaCommand
             process.exitCode = 1;
             return;
         }
+        console.log(chalk.yellow(constants.FIGMA_NAMING_NOTICE));
 
         let tasks = new Listr<Context>(
             [

@@ -152,6 +152,8 @@ export default {
     FILE_EXTENSION_ZIP: '.zip',
     FILE_EXTENSION_GIFS: 'gif',
 
+    FIGMA_NAMING_NOTICE: 'Figma screenshots now keep the names in screenshot_names exactly as written; .png is no longer added. To keep matching baselines saved as <name>.png, add .png to those names in screenshot_names.',
+
     // command types
     COMMAND_TYPE_EXEC: 'exec',
     COMMAND_TYPE_EXEC_START: 'exec-start',
