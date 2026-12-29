@@ -112,7 +112,7 @@ export function verifyFigmaWebConfig(ctx: Context) {
         }
         if (isValidArray(c.screenshot_names)) {
             for (const name of c.screenshot_names) {
-                screenshots.push(name);
+                screenshots.push(name.trim());
             }
         }
     }
