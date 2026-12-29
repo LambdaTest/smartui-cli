@@ -763,7 +763,9 @@ export function startPdfPolling(ctx: Context) {
                     console.log(chalk.green(`Total PDFs: ${Object.keys(pdfGroups).length}`));
                     console.log(chalk.green(`Total Pages: ${screenshotsArray.length}`));
 
-                    if (pdfsWithMismatches > 0 || pagesWithMismatches > 0) {
+                    if (screenshotsArray.length === 0) {
+                        console.log(chalk.yellow(`No pages were returned for build ${response.build.build_name}. Check the build in SmartUI.`));
+                    } else if (pdfsWithMismatches > 0 || pagesWithMismatches > 0) {
                         console.log(chalk.yellow(`${pdfsWithMismatches} PDFs and ${pagesWithMismatches} Pages in build ${response.build.build_name} have changes present.`));
                     } else {
                         console.log(chalk.green('All PDFs match the baseline.'));
