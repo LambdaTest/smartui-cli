@@ -1,6 +1,7 @@
 import { Context } from '../types.js'
 import { chromium, firefox, webkit, Browser } from '@playwright/test'
 import constants from './constants.js';
+import { allPagesMatchBaseline, buildPdfScreenshotsGroup, extractPdfNameAndPage, findMissingPdfs, getPageNumber, groupScreenshotsByPdf, separateScreenshots } from './pdfResults.js';
 import chalk from 'chalk';
 import axios from 'axios';
 import fs from 'fs';
@@ -763,12 +764,28 @@ export function startPdfPolling(ctx: Context) {
                     console.log(chalk.green(`Total PDFs: ${Object.keys(pdfGroups).length}`));
                     console.log(chalk.green(`Total Pages: ${screenshotsArray.length}`));
 
+                    const buildFailed = response.build.build_status_ind === constants.BUILD_ERROR;
+                    const newPages = screenshotsArray.filter(page => page.status === 'new-screenshot').length;
+                    const missingPdfs = findMissingPdfs(ctx.pdfDocumentNames ?? [], pdfGroups);
+
+                    if (buildFailed) {
+                        console.log(chalk.red(`Build ${response.build.build_name} ended with an error, so these results may be incomplete.`));
+                    }
                     if (screenshotsArray.length === 0) {
                         console.log(chalk.yellow(`No pages were returned for build ${response.build.build_name}. Check the build in SmartUI.`));
-                    } else if (pdfsWithMismatches > 0 || pagesWithMismatches > 0) {
-                        console.log(chalk.yellow(`${pdfsWithMismatches} PDFs and ${pagesWithMismatches} Pages in build ${response.build.build_name} have changes present.`));
                     } else {
-                        console.log(chalk.green('All PDFs match the baseline.'));
+                        if (missingPdfs.length > 0) {
+                            console.log(chalk.yellow(`No results were returned for ${missingPdfs.length} uploaded PDF(s): ${missingPdfs.join(', ')}. Check the build in SmartUI.`));
+                        }
+                        if (pagesWithMismatches > 0) {
+                            console.log(chalk.yellow(`${pdfsWithMismatches} PDFs and ${pagesWithMismatches} Pages in build ${response.build.build_name} have changes present.`));
+                        }
+                        if (newPages > 0) {
+                            console.log(chalk.cyan(`${newPages} page(s) are new and have no baseline to compare with.`));
+                        }
+                        if (allPagesMatchBaseline(screenshotsArray, missingPdfs, buildFailed)) {
+                            console.log(chalk.green('All PDFs match the baseline.'));
+                        }
                     }
 
                     Object.entries(pdfGroups).forEach(([pdfName, pages]) => {
@@ -789,8 +806,8 @@ export function startPdfPolling(ctx: Context) {
                         if (ctx.options.fetchResultsFileName) {
                             filename = `${ctx.options.fetchResultsFileName}`;
                         }
-                        const pdfScreenshotsGroup = buildPdfScreenshotsGroup(response.screenshots || {});
-                        const { normalScreenshots: filteredScreenshots } = separateScreenshots(response.screenshots || {});
+                        const pdfScreenshotsGroup = buildPdfScreenshotsGroup(response.screenshots || {}, true);
+                        const { normalScreenshots: filteredScreenshots } = separateScreenshots(response.screenshots || {}, true);
                         const output = { ...response, screenshots: filteredScreenshots, pdfScreenshots: pdfScreenshotsGroup };
                         fs.writeFileSync(filename, JSON.stringify(output, null, 2));
                         console.log(chalk.green(`\nResults saved to ${filename}`));
@@ -822,67 +839,6 @@ export function startPdfPolling(ctx: Context) {
             process.stdout.write(chalk.yellow('.'));
         }
     }, 10000);
-}
-
-// --- PDF/Screenshot detection and extraction helpers ---
-
-function isPdfScreenshot(variant: any): boolean {
-    return variant.browser_name && variant.browser_name.endsWith('.pdf');
-}
-
-function extractPdfNameAndPage(screenshotName: string, browserName: string): { pdfName: string, pageNumber: string } {
-    // Find the last occurrence of ".pdf#" to handle hashes in user-provided names
-    // e.g., "my#report.pdf#3" → pdfName: "my#report.pdf", pageNumber: "3"
-    const marker = '.pdf#';
-    const lastIdx = screenshotName.lastIndexOf(marker);
-    if (lastIdx !== -1) {
-        return {
-            pdfName: screenshotName.substring(0, lastIdx + 4), // include ".pdf"
-            pageNumber: screenshotName.substring(lastIdx + 5)  // after "#"
-        };
-    }
-    // Fallback: use browser_name as pdf name
-    return { pdfName: browserName, pageNumber: '1' };
-}
-
-function buildPdfScreenshotsGroup(screenshots: Record<string, any[]>): Record<string, any[]> {
-    const grouped: Record<string, any[]> = {};
-
-    for (const [, variants] of Object.entries(screenshots || {})) {
-        for (const variant of variants) {
-            if (isPdfScreenshot(variant)) {
-                const { pdfName, pageNumber } = extractPdfNameAndPage(variant.screenshot_name, variant.browser_name);
-                if (!grouped[pdfName]) {
-                    grouped[pdfName] = [];
-                }
-                const { browser_name, screenshot_name, ...rest } = variant;
-                grouped[pdfName].push({
-                    ...rest,
-                    documentName: pdfName,
-                    pageNo: parseInt(pageNumber, 10)
-                });
-            }
-        }
-    }
-
-    return grouped;
-}
-
-function separateScreenshots(screenshots: Record<string, any[]>): { normalScreenshots: Record<string, any[]>, pdfScreenshots: any[] } {
-    const normalScreenshots: Record<string, any[]> = {};
-    const pdfScreenshots: any[] = [];
-
-    for (const [name, variants] of Object.entries(screenshots || {})) {
-        if (variants.length > 0 && isPdfScreenshot(variants[0])) {
-            for (const variant of variants) {
-                pdfScreenshots.push(variant);
-            }
-        } else {
-            normalScreenshots[name] = variants;
-        }
-    }
-
-    return { normalScreenshots, pdfScreenshots };
 }
 
 // --- Status helpers ---
@@ -948,22 +904,6 @@ function countGroupsByStatus(groups: Record<string, any[]>): StatusCounts {
 }
 
 // --- PDF grouping and formatting ---
-
-function groupScreenshotsByPdf(screenshots: any[]): Record<string, any[]> {
-    const pdfGroups: Record<string, any[]> = {};
-
-    screenshots.forEach(screenshot => {
-        const { pdfName } = extractPdfNameAndPage(screenshot.screenshot_name, screenshot.browser_name);
-
-        if (!pdfGroups[pdfName]) {
-            pdfGroups[pdfName] = [];
-        }
-
-        pdfGroups[pdfName].push(screenshot);
-    });
-
-    return pdfGroups;
-}
 
 function countPdfsWithMismatches(pdfGroups: Record<string, any[]>): number {
     let count = 0;
@@ -1112,10 +1052,6 @@ function printScreenshotSection(normalScreenshots: Record<string, any[]>) {
     if (variantCounts.rejected > 0 || screenshotCounts.rejected > 0) console.log(chalk.red(`${variantCounts.rejected} variant(s) and ${screenshotCounts.rejected} screenshot(s) have been rejected`));
 
     return { variantCounts, screenshotCounts };
-}
-
-function getPageNumber(screenshotName: string, browserName?: string): string {
-    return extractPdfNameAndPage(screenshotName, browserName || '').pageNumber;
 }
 
 export function validateCoordinates(
