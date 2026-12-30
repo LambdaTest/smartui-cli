@@ -1,6 +1,7 @@
 import path from 'path'
 import fs from 'fs'
 import constants from './constants.js';
+import { findDuplicateNames } from './figmaNames.js';
 import { Context } from "../types.js";
 
 export function createConfig(filepath: string) {
@@ -102,7 +103,7 @@ export function verifyFigmaWebConfig(ctx: Context) {
         throw new Error("Missing LT_ACCESS_KEY in Environment Variables");
     }
     let figma = ctx.config && ctx.config?.figma || {};
-    const screenshots = [];
+    const screenshots: string[] = [];
     for (let c of figma?.configs) {
         if (c.screenshot_names && c.screenshot_names.length > 0 && c.figma_ids && c.figma_ids.length != c.screenshot_names.length) {
             throw new Error("Mismatch in Figma Ids and Screenshot Names in figma config");
@@ -117,8 +118,9 @@ export function verifyFigmaWebConfig(ctx: Context) {
         }
     }
 
-    if (new Set(screenshots).size !== screenshots.length) {
-        throw new Error("Found duplicate screenshot names in figma config");
+    const duplicateNames = findDuplicateNames(screenshots);
+    if (duplicateNames.length > 0) {
+        throw new Error(`Found duplicate screenshot names in figma config: ${duplicateNames.map(name => JSON.stringify(name)).join(', ')}`);
     }
 
     let mobileConfig = ctx.config?.mobile || {}

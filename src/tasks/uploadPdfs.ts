@@ -55,6 +55,7 @@ async function uploadPdfs(ctx: Context, pdfPath: string): Promise<void> {
     // Sync polling asks by that same name, so resolve it here rather than guessing later.
     const providedNames = pdfNames ? pdfNames.split(',').map(name => name.trim()) : [];
     const documentNames = uploadedFileNames.map((fileName, index) => providedNames[index] ?? fileName);
+    ctx.pdfDocumentNames = documentNames;
 
     // resolved per pdf here, as the web path does per snapshot, so the backend gets one final
     // value per file: config pdf.thresholds entry, else the build-level value (flag > pdf block > top-level)
