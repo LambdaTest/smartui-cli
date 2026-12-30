@@ -52,8 +52,8 @@ export interface Context {
         tags?: string[];
     };
     uploadFilePath: string;
-    // documents awaiting sync results, filled at upload time so polling knows what to ask for
     pdfDocumentNames?: Array<string>;
+    // documents awaiting sync results, filled at upload time so polling knows what to ask for
     pdfSyncTargets?: Array<{ name: string; uuid: string }>;
     webStaticConfig: WebStaticConfig;
     build: Build;

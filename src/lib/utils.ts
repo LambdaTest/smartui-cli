@@ -1,7 +1,7 @@
 import { Context } from '../types.js'
 import { chromium, firefox, webkit, Browser } from '@playwright/test'
 import constants from './constants.js';
-import { allPagesMatchBaseline, buildPdfScreenshotsGroup, extractPdfNameAndPage, findMissingPdfs, getPageNumber, groupScreenshotsByPdf, separateScreenshots } from './pdfResults.js';
+import { buildPdfScreenshotsGroup, countGroupsByStatus, countItemsByStatus, extractPdfNameAndPage, getPageNumber, groupScreenshotsByPdf, isPageMismatch, separateScreenshots, summarisePdfResults, worstPerPage } from './pdfResults.js';
 import chalk from 'chalk';
 import axios from 'axios';
 import fs from 'fs';
@@ -747,46 +747,18 @@ export function startPdfPolling(ctx: Context) {
                     console.log(resultColor.bold(`\nResult of Build ${response.build.build_name} : ${buildResult}`));
                 } else {
                     // Non-omni build: existing PDF-only behavior
-                    const screenshotsArray: any[] = [];
-                    for (const [, variants] of Object.entries(response.screenshots || {})) {
-                        for (const variant of (variants as any[])) {
-                            screenshotsArray.push(variant);
-                        }
-                    }
+                    const pages = worstPerPage(Object.values(response.screenshots || {}).flat());
+                    const pdfGroups = groupScreenshotsByPdf(pages);
+                    const summary = summarisePdfResults(response.build, pages, ctx.pdfDocumentNames ?? []);
 
-                    const pdfGroups = groupScreenshotsByPdf(screenshotsArray);
-                    const pdfsWithMismatches = countPdfsWithMismatches(pdfGroups);
-                    const pagesWithMismatches = countPagesWithMismatches(screenshotsArray);
-
-                    console.log(chalk.green('\n✓ PDF Test Results:'));
+                    console.log(summary.complete ? chalk.green('\n✓ PDF Test Results:') : chalk.yellow('\nPDF Test Results:'));
                     console.log(chalk.green(`Build Name: ${response.build.build_name}`));
                     console.log(chalk.green(`Project Name: ${response.project.name}`));
                     console.log(chalk.green(`Total PDFs: ${Object.keys(pdfGroups).length}`));
-                    console.log(chalk.green(`Total Pages: ${screenshotsArray.length}`));
+                    console.log(chalk.green(`Total Pages: ${pages.length}`));
 
-                    const buildFailed = response.build.build_status_ind === constants.BUILD_ERROR;
-                    const newPages = screenshotsArray.filter(page => page.status === 'new-screenshot').length;
-                    const missingPdfs = findMissingPdfs(ctx.pdfDocumentNames ?? [], pdfGroups);
-
-                    if (buildFailed) {
-                        console.log(chalk.red(`Build ${response.build.build_name} ended with an error, so these results may be incomplete.`));
-                    }
-                    if (screenshotsArray.length === 0) {
-                        console.log(chalk.yellow(`No pages were returned for build ${response.build.build_name}. Check the build in SmartUI.`));
-                    } else {
-                        if (missingPdfs.length > 0) {
-                            console.log(chalk.yellow(`No results were returned for ${missingPdfs.length} uploaded PDF(s): ${missingPdfs.join(', ')}. Check the build in SmartUI.`));
-                        }
-                        if (pagesWithMismatches > 0) {
-                            console.log(chalk.yellow(`${pdfsWithMismatches} PDFs and ${pagesWithMismatches} Pages in build ${response.build.build_name} have changes present.`));
-                        }
-                        if (newPages > 0) {
-                            console.log(chalk.cyan(`${newPages} page(s) are new and have no baseline to compare with.`));
-                        }
-                        if (allPagesMatchBaseline(screenshotsArray, missingPdfs, buildFailed)) {
-                            console.log(chalk.green('All PDFs match the baseline.'));
-                        }
-                    }
+                    const messageColors = { error: chalk.red, warning: chalk.yellow, info: chalk.cyan, success: chalk.green };
+                    summary.messages.forEach(({ level, text }) => console.log(messageColors[level](text)));
 
                     Object.entries(pdfGroups).forEach(([pdfName, pages]) => {
                         const hasMismatch = pages.some(page => isPageMismatch(page));
@@ -807,8 +779,13 @@ export function startPdfPolling(ctx: Context) {
                             filename = `${ctx.options.fetchResultsFileName}`;
                         }
                         const pdfScreenshotsGroup = buildPdfScreenshotsGroup(response.screenshots || {}, true);
-                        const { normalScreenshots: filteredScreenshots } = separateScreenshots(response.screenshots || {}, true);
-                        const output = { ...response, screenshots: filteredScreenshots, pdfScreenshots: pdfScreenshotsGroup };
+                        const output = {
+                            ...response,
+                            screenshots: {},
+                            pdfScreenshots: pdfScreenshotsGroup,
+                            missingPdfs: summary.missingPdfs,
+                            warnings: summary.warnings
+                        };
                         fs.writeFileSync(filename, JSON.stringify(output, null, 2));
                         console.log(chalk.green(`\nResults saved to ${filename}`));
                     }
@@ -843,8 +820,6 @@ export function startPdfPolling(ctx: Context) {
 
 // --- Status helpers ---
 
-const NON_MISMATCH_STATUSES = ['Approved', 'moved', 'new-screenshot'];
-
 // Build-level `build_status` values only -- these are lowercase, unlike the per-variant
 // `status` above which is capitalized ('Approved'). Do not call getBuildResult with a
 // variant status.
@@ -854,72 +829,7 @@ function getBuildResult(buildStatus?: string): 'Passed' | 'Failed' {
     return PASSING_BUILD_STATUSES.includes(buildStatus?.toLowerCase() ?? '') ? 'Passed' : 'Failed';
 }
 
-function isPageMismatch(page: any): boolean {
-    return !NON_MISMATCH_STATUSES.includes(page.status);
-}
-
-interface StatusCounts {
-    total: number;
-    mismatches: number;
-    new: number;
-    changesFound: number;
-    approved: number;
-    rejected: number;
-    addedToBaseline: number;
-}
-
-function getStatusCategory(status: string): keyof Omit<StatusCounts, 'total' | 'mismatches'> | null {
-    switch (status) {
-        case 'new-screenshot': return 'new';
-        case 'Changes Found':
-        case 'Under Screening': return 'changesFound';
-        case 'Approved': return 'approved';
-        case 'Rejected': return 'rejected';
-        case 'moved': return 'addedToBaseline';
-        default: return null;
-    }
-}
-
-function countItemsByStatus(items: any[]): StatusCounts {
-    const counts: StatusCounts = { total: items.length, mismatches: 0, new: 0, changesFound: 0, approved: 0, rejected: 0, addedToBaseline: 0 };
-    for (const item of items) {
-        if (isPageMismatch(item)) counts.mismatches++;
-        const cat = getStatusCategory(item.status);
-        if (cat) counts[cat]++;
-    }
-    return counts;
-}
-
-function countGroupsByStatus(groups: Record<string, any[]>): StatusCounts {
-    const counts: StatusCounts = { total: Object.keys(groups).length, mismatches: 0, new: 0, changesFound: 0, approved: 0, rejected: 0, addedToBaseline: 0 };
-    for (const items of Object.values(groups)) {
-        if (items.some(i => isPageMismatch(i))) counts.mismatches++;
-        if (items.some(i => i.status === 'new-screenshot')) counts.new++;
-        if (items.some(i => i.status === 'Changes Found' || i.status === 'Under Screening')) counts.changesFound++;
-        if (items.every(i => i.status === 'Approved')) counts.approved++;
-        if (items.some(i => i.status === 'Rejected')) counts.rejected++;
-        if (items.some(i => i.status === 'moved')) counts.addedToBaseline++;
-    }
-    return counts;
-}
-
 // --- PDF grouping and formatting ---
-
-function countPdfsWithMismatches(pdfGroups: Record<string, any[]>): number {
-    let count = 0;
-
-    Object.values(pdfGroups).forEach(pages => {
-        if (pages.some(page => isPageMismatch(page))) {
-            count++;
-        }
-    });
-
-    return count;
-}
-
-function countPagesWithMismatches(screenshots: any[]): number {
-    return screenshots.filter(screenshot => isPageMismatch(screenshot)).length;
-}
 
 function formatPdfsForOutput(pdfGroups: Record<string, any[]>): any[] {
     return Object.entries(pdfGroups).map(([pdfName, pages]) => {
