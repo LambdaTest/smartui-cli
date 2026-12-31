@@ -144,6 +144,7 @@ export default {
 
     // CI
     GITHUB_API_HOST: 'https://api.github.com',
+    GITLAB_API_HOST: 'https://gitlab.com/api/v4',
 
     // log file path
     LOG_FILE_PATH: '.smartui.log',
